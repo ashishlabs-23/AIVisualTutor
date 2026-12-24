@@ -23,3 +23,6 @@ __pycache__/
 *.pyc
 **/test_report/
 composeApp/validation/
+composeApp/composeApp/
+*.log
+replay_pid*.log

@@ -28,6 +28,8 @@ import tutor.TutorController
 import ui.ScreenshotPreviewWindow
 import ui.TutorDock
 import ui.TutorPanel
+import ui.avatar.AvatarPresentationState
+import ui.avatar.AvatarWindow
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -106,6 +108,21 @@ fun main() {
     var groundingApplicationContext by remember { mutableStateOf<ApplicationContext?>(null) }
     var groundingDesktopRegion by remember { mutableStateOf<Rectangle?>(null) }
     var previewExperimentCaseId by remember { mutableStateOf("PREVIEW_${UUID.randomUUID()}") }
+    var isAvatarVisible by remember { mutableStateOf(true) }
+    var isBlenderConnected by remember { mutableStateOf(false) }
+
+    LaunchedEffect(blenderVerificationWorkflow) {
+        while (true) {
+            val connected = try {
+                val obs = blenderVerificationWorkflow.provider.observe()
+                obs.status == context.BlenderObservationStatus.AVAILABLE
+            } catch (_: Exception) {
+                false
+            }
+            isBlenderConnected = connected
+            delay(2500)
+        }
+    }
 
     fun captureBlenderBaseline(expected: ExpectedState) {
         previewScope.launch {
@@ -331,7 +348,7 @@ fun main() {
         onDispose { controller.sessionContext.lastVisualContext?.image?.flush() }
     }
 
-    val dockSize = DpSize(160.dp, 52.dp)
+    val dockSize = DpSize(175.dp, 52.dp)
     val panelSize = DpSize(400.dp, 610.dp)
 
     val screenBounds = remember { java.awt.Toolkit.getDefaultToolkit().screenSize }
@@ -345,6 +362,24 @@ fun main() {
     LaunchedEffect(isPanelExpanded) {
         mainWindowState.size = if (isPanelExpanded) panelSize else dockSize
     }
+
+    val avatarInitialX = (initialX - 440.dp).coerceAtLeast(20.dp)
+    val avatarWindowState = rememberWindowState(
+        position = WindowPosition(x = avatarInitialX, y = initialY),
+        size = DpSize(440.dp, 260.dp)
+    )
+
+    AvatarWindow(
+        controller = controller,
+        overlayManager = overlayManager,
+        isBlenderConnected = isBlenderConnected,
+        isVerificationBusy = isBlenderVerificationBusy,
+        visible = isTutorWindowsVisible && isAvatarVisible,
+        isWorkspaceOpen = isPanelExpanded,
+        onToggleWorkspace = { isPanelExpanded = !isPanelExpanded },
+        onCloseRequest = { isAvatarVisible = false },
+        windowState = avatarWindowState
+    )
 
     Window(
         onCloseRequest = ::exitApplication,
@@ -388,10 +423,27 @@ fun main() {
                             restoreOverlayAction = { isTutorWindowsVisible = true }
                         )
                     }
-                }
+                },
+                isAvatarVisible = isAvatarVisible,
+                onToggleAvatar = {
+                    isAvatarVisible = !isAvatarVisible
+                    if (isAvatarVisible) {
+                        // Re-center floating avatar companion right next to the panel
+                        val currentPanelX = mainWindowState.position.x
+                        val currentPanelY = mainWindowState.position.y
+                        avatarWindowState.position = WindowPosition(
+                            x = (currentPanelX - 445.dp).coerceAtLeast(10.dp),
+                            y = currentPanelY
+                        )
+                    }
+                },
+                isBlenderConnected = isBlenderConnected
             )
         } else {
-            TutorDock(onClick = { isPanelExpanded = true })
+            TutorDock(
+                onClick = { isPanelExpanded = true },
+                avatarState = if (isBlenderConnected) AvatarPresentationState.COMPACT else AvatarPresentationState.OFFLINE
+            )
         }
     }
 
@@ -478,6 +530,11 @@ fun main() {
         )
     }
 
+    // Clear any stale step-specific highlight override when tutorial steps change
+    LaunchedEffect(controller.state.currentStepIndex, controller.activePlan) {
+        overlayManager.clearActiveRegion()
+    }
+
     if (overlayManager.isOverlayVisible) {
         val currentStep = controller.stepsForCurrentApp().getOrNull(controller.state.currentStepIndex)
         val resolvedRegion = controller.state.currentHighlight
@@ -485,6 +542,7 @@ fun main() {
             ?: controller.state.adaptiveInstruction?.targetRegion
             ?: currentStep?.targetRegion
         val resolvedTitle = controller.state.adaptiveInstruction?.targetControlName
+            ?: currentStep?.targetControlName
             ?: currentStep?.title
             ?: "Step ${controller.state.currentStepIndex + 1}"
         val resolvedInstruction = controller.state.adaptiveInstruction?.instructionText
@@ -498,6 +556,7 @@ fun main() {
             stepInstruction = resolvedInstruction,
             blenderWindowLocator = blenderWindowLocator,
             visible = isTutorWindowsVisible,
+            overlayManager = overlayManager,
             onCloseRequest = { overlayManager.hideOverlay() }
         )
     }

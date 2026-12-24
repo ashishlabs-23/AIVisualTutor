@@ -41,7 +41,8 @@ class TutorController(
     loadMockTutorialByDefault: Boolean = false,
     screenshotHelpCoordinatorFactory: ((TutorController) -> ScreenshotHelpCoordinator)? = null,
     recoveryCoordinatorFactory: ((TutorController) -> ClosedLoopRecoveryCoordinator)? = null,
-    val blenderAdapter: adapter.BlenderApplicationAdapter = adapter.BlenderApplicationAdapter()
+    val blenderAdapter: adapter.BlenderApplicationAdapter = adapter.BlenderApplicationAdapter(),
+    conversationCoordinatorFactory: ((TutorController) -> TutorConversationCoordinator)? = null
 ) {
     val targetPositioningService: DynamicTargetPositioningService =
         targetPositioningService ?: DynamicTargetPositioningService(blenderAdapter = blenderAdapter)
@@ -58,6 +59,9 @@ class TutorController(
 
     val recoveryCoordinator: ClosedLoopRecoveryCoordinator =
         recoveryCoordinatorFactory?.invoke(this) ?: ClosedLoopRecoveryCoordinator(this)
+
+    val conversationCoordinator: TutorConversationCoordinator =
+        conversationCoordinatorFactory?.invoke(this) ?: TutorConversationCoordinator(this)
 
     var sessionContext by mutableStateOf(SessionContext())
         private set
@@ -169,6 +173,8 @@ class TutorController(
             )
             recoveryCoordinator.reset()
             recoveryCoordinator.onStepChanged(0)
+            conversationCoordinator.onGoalChanged()
+            conversationCoordinator.onStepChanged(0)
             if (state.screenAssistanceEnabled) {
                 controllerScope.launch { resolveDynamicTarget() }
             }
@@ -220,6 +226,8 @@ class TutorController(
                 competenceEstimate = pedagogicalEngine.state.competenceEstimate
             )
             recoveryCoordinator.onStepChanged(targetIndex)
+            conversationCoordinator.onGoalChanged()
+            conversationCoordinator.onStepChanged(targetIndex)
             if (state.screenAssistanceEnabled) {
                 controllerScope.launch { resolveDynamicTarget() }
             }
@@ -243,6 +251,7 @@ class TutorController(
         goalProgressState = goalProgressTracker.getCurrentState()
         screenshotHelpCoordinator.resetSync()
         recoveryCoordinator.reset()
+        conversationCoordinator.onGoalChanged()
 
         if (hasLoadedMockTutorial) {
             val steps = MockTutorData.stepsFor(state.selectedApplication)
@@ -703,6 +712,7 @@ class TutorController(
             competenceEstimate = pedagogicalEngine.state.competenceEstimate
         )
         recoveryCoordinator.onStepChanged(nextIndex)
+        conversationCoordinator.onStepChanged(nextIndex)
         mutableEvents.tryEmit(TutorEvent.StepAdvanced(fromIndex, nextIndex))
         if (state.screenAssistanceEnabled) {
             controllerScope.launch { resolveDynamicTarget() }
@@ -734,6 +744,7 @@ class TutorController(
             competenceEstimate = pedagogicalEngine.state.competenceEstimate
         )
         recoveryCoordinator.onStepChanged(prevIndex)
+        conversationCoordinator.onStepChanged(prevIndex)
         mutableEvents.tryEmit(TutorEvent.StepRegressed(fromIndex, prevIndex))
         if (state.screenAssistanceEnabled) {
             controllerScope.launch { resolveDynamicTarget() }
@@ -792,6 +803,7 @@ class TutorController(
             competenceEstimate = pedagogicalEngine.state.competenceEstimate
         )
         recoveryCoordinator.onStepChanged(clamped)
+        conversationCoordinator.onStepChanged(clamped)
         if (clamped > fromIndex) {
             mutableEvents.tryEmit(TutorEvent.StepAdvanced(fromIndex, clamped))
         } else {

@@ -52,6 +52,14 @@ class EvidenceReconciler(
 ) {
     private var highestObservedSnapshotVersion: Long = 0L
 
+    /** No legacy version counter: each request is scoped to one binding and snapshot. */
+    fun reconcileFacts(
+        window: FactWindow,
+        key: FactKey,
+        expected: FactValue,
+        facts: Iterable<TypedFact>
+    ): FactDecision = window.checkExact(key, expected, facts)
+
     /**
      * Verifies whether a visual change occurred between two screenshot frames.
      */

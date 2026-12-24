@@ -237,3 +237,19 @@ interface ApplicationAdapter {
     /** Closes the adapter connection cleanly */
     suspend fun close()
 }
+
+/** Optional during migration: a reader belongs to one binding, not the foreground window. */
+interface SessionFactReader {
+    val binding: BoundSession
+    val catalog: ActionCatalog
+    suspend fun readFacts(scope: EvidenceScope, keys: Set<FactKey>): List<TypedFact>
+}
+
+/** Use the scope captured at request time. Never relabel old evidence with the current scope. */
+fun EvidenceProvenance.toFactOrigin(request: EvidenceScope, sourceId: String): FactOrigin? {
+    val version = snapshotVersion ?: return null
+    if (version < 0 || sessionId != request.session.sessionId || error != null) return null
+    if (category == EvidenceCategory.DIRECT_APPLICATION_STATE &&
+        (!isDirectFact || sourceId != request.session.adapterId)) return null
+    return FactOrigin(request, observationId, sourceId, category, capturedAt, version, freshness)
+}

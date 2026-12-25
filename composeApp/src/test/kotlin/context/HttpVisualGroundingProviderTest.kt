@@ -69,7 +69,7 @@ class HttpVisualGroundingProviderTest {
     fun disabledProviderReportsNotConfigured() = runBlocking {
         var calls = 0
         val provider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = false, endpoint = "http://localhost:8000"),
+            HttpVisualGroundingConfiguration(enabled = false, endpoint = "http://127.0.0.1:8000"),
             HttpTransport { _, _, _, _ -> calls++; HttpResponsePayload(200, "ok") }
         )
         val result = provider.ground(request("Find Box"))
@@ -96,7 +96,7 @@ class HttpVisualGroundingProviderTest {
             HttpResponsePayload(statusCode = 500, body = "Internal Server Error")
         }
         val provider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://localhost:8000/v1"),
+            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://127.0.0.1:8000/v1"),
             transport
         )
         val result = provider.ground(request("Find Target"))
@@ -111,7 +111,7 @@ class HttpVisualGroundingProviderTest {
             HttpResponsePayload(statusCode = 200, body = """{"choices":[{"message":{"content":"   "}}]}""")
         }
         val emptyProvider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://localhost:8000/v1"),
+            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://127.0.0.1:8000/v1"),
             emptyTransport
         )
         val emptyResult = emptyProvider.ground(request("Find Target"))
@@ -122,7 +122,7 @@ class HttpVisualGroundingProviderTest {
             HttpResponsePayload(statusCode = 200, body = """{"choices":[{"message":{"content":"I cannot see the target"}}]}""")
         }
         val unparseProvider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://localhost:8000/v1"),
+            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://127.0.0.1:8000/v1"),
             unparseTransport
         )
         val unparseResult = unparseProvider.ground(request("Find Target"))
@@ -136,7 +136,7 @@ class HttpVisualGroundingProviderTest {
             throw HttpTimeoutException("Request timed out")
         }
         val timeoutProvider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://localhost:8000/v1"),
+            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://127.0.0.1:8000/v1"),
             timeoutTransport
         )
         val timeoutResult = timeoutProvider.ground(request("Find Target"))
@@ -147,7 +147,7 @@ class HttpVisualGroundingProviderTest {
             throw IOException("Connection refused")
         }
         val connProvider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://localhost:8000/v1"),
+            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://127.0.0.1:8000/v1"),
             connTransport
         )
         val connResult = connProvider.ground(request("Find Target"))
@@ -176,20 +176,20 @@ class HttpVisualGroundingProviderTest {
     @Test
     fun normalizeEndpointResolvesVariousUrlPatterns() {
         assertEquals(
-            "http://localhost:8000/v1/chat/completions",
-            HttpVisualGroundingConfiguration.normalizeEndpoint("http://localhost:8000")
+            "http://127.0.0.1:8000/v1/chat/completions",
+            HttpVisualGroundingConfiguration.normalizeEndpoint("http://127.0.0.1:8000")
         )
         assertEquals(
-            "http://localhost:8000/v1/chat/completions",
-            HttpVisualGroundingConfiguration.normalizeEndpoint("http://localhost:8000/")
+            "http://127.0.0.1:8000/v1/chat/completions",
+            HttpVisualGroundingConfiguration.normalizeEndpoint("http://127.0.0.1:8000/")
         )
         assertEquals(
-            "http://localhost:8000/v1/chat/completions",
-            HttpVisualGroundingConfiguration.normalizeEndpoint("http://localhost:8000/v1")
+            "http://127.0.0.1:8000/v1/chat/completions",
+            HttpVisualGroundingConfiguration.normalizeEndpoint("http://127.0.0.1:8000/v1")
         )
         assertEquals(
-            "http://localhost:8000/v1/chat/completions",
-            HttpVisualGroundingConfiguration.normalizeEndpoint("http://localhost:8000/v1/")
+            "http://127.0.0.1:8000/v1/chat/completions",
+            HttpVisualGroundingConfiguration.normalizeEndpoint("http://127.0.0.1:8000/v1/")
         )
         assertEquals(
             "http://192.168.1.100:8000/v1/chat/completions",
@@ -203,7 +203,7 @@ class HttpVisualGroundingProviderTest {
             HttpResponsePayload(statusCode = 200, body = """{"choices":[{"message":{"content":"(250, 750)"}}]}""")
         }
         val provider = HttpVisualGroundingProvider(
-            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://localhost:8000/v1"),
+            HttpVisualGroundingConfiguration(enabled = true, endpoint = "http://127.0.0.1:8000/v1"),
             transport
         )
         // 1920x1080 screenshot

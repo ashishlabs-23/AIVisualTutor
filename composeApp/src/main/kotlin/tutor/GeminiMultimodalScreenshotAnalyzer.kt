@@ -2,6 +2,7 @@ package tutor
 
 import chat.ApiKeyConfig
 import java.io.File
+import privacy.OutboundPolicy
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -23,8 +24,11 @@ class GeminiMultimodalScreenshotAnalyzer(
     val model: String = "gemini-1.5-flash",
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(15))
+        .proxy(HttpClient.Builder.NO_PROXY)
+        .followRedirects(HttpClient.Redirect.NEVER)
         .build(),
-    val allowOfflineStagingWhenUnconfigured: Boolean = true
+    val allowOfflineStagingWhenUnconfigured: Boolean = true,
+    private val outboundPolicy: OutboundPolicy = OutboundPolicy.DEFAULT
 ) : ScreenshotAnalysisBoundary {
 
     override suspend fun submitForAnalysis(context: ScreenshotHelpContext): ScreenshotAnalysisSubmissionResult = withContext(Dispatchers.IO) {
@@ -32,7 +36,7 @@ class GeminiMultimodalScreenshotAnalyzer(
 
         // 1. Validate screenshot file existence and size
         if (!imageFile.exists() || !imageFile.isFile) {
-            return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Screenshot file not found at path: ${imageFile.name}")
+            return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Screenshot file not found")
         }
         val fileLength = imageFile.length()
         if (fileLength <= 0) {
@@ -54,7 +58,7 @@ class GeminiMultimodalScreenshotAnalyzer(
                 return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Screenshot image could not be decoded or has invalid dimensions.")
             }
         } catch (ex: Exception) {
-            return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Screenshot image decoding failed: ${ex.message}")
+            return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Screenshot image decoding failed: ${ex.javaClass.simpleName}")
         }
 
         // 3. Validate API configuration
@@ -63,21 +67,28 @@ class GeminiMultimodalScreenshotAnalyzer(
             if (allowOfflineStagingWhenUnconfigured) {
                 return@withContext ScreenshotAnalysisSubmissionResult.StagedForPhase9(
                     context = context,
-                    statusMessage = "Screenshot verified for Step ${context.stepIndex + 1} ('${context.stepTitle}'). Set GEMINI_API_KEY to activate cloud multimodal analysis (currently staged for Phase 9)."
+                    statusMessage = "Phase 9: screenshot staged locally for step ${context.stepIndex + 1}. Cloud analysis is disabled, even with GEMINI_API_KEY set."
                 )
             } else {
                 return@withContext ScreenshotAnalysisSubmissionResult.Rejected(
-                    reason = "Google Gemini API key is not configured. Set GEMINI_API_KEY in your environment, .env file, or Chatbot Settings to enable visual analysis.",
+                    reason = "Google Gemini API key is not configured. Cloud analysis is disabled even with GEMINI_API_KEY set.",
                     isConfigurationError = true
                 )
             }
+        }
+
+        if (!outboundPolicy.cloudEnabled) {
+            return@withContext ScreenshotAnalysisSubmissionResult.Rejected(
+                "Cloud screenshot analysis is disabled by the local-only outbound policy.",
+                isConfigurationError = true
+            )
         }
 
         // 4. Read raw image bytes and encode to Base64
         val imageBytes = try {
             imageFile.readBytes()
         } catch (ex: Exception) {
-            return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Could not read screenshot image bytes: ${ex.message}")
+            return@withContext ScreenshotAnalysisSubmissionResult.Rejected("Could not read screenshot image bytes: ${ex.javaClass.simpleName}")
         }
         val base64Data = Base64.getEncoder().encodeToString(imageBytes)
 
@@ -97,6 +108,8 @@ class GeminiMultimodalScreenshotAnalyzer(
                 .timeout(Duration.ofSeconds(30))
                 .build()
 
+            outboundPolicy.requireAllowed(httpRequest.uri())
+            outboundPolicy.requireSafeClient(httpClient)
             val httpResponse = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString())
             val latency = System.currentTimeMillis() - started
 
@@ -121,7 +134,7 @@ class GeminiMultimodalScreenshotAnalyzer(
         } catch (timeout: HttpTimeoutException) {
             ScreenshotAnalysisSubmissionResult.Rejected("Gemini API request timed out after 30 seconds.")
         } catch (ex: Exception) {
-            val msg = ex.message ?: ex.javaClass.simpleName
+            val msg = ex.javaClass.simpleName
             ScreenshotAnalysisSubmissionResult.Rejected("Failed to connect to Gemini API: $msg")
         }
     }

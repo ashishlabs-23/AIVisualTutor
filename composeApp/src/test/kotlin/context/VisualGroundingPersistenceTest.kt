@@ -125,7 +125,8 @@ class VisualGroundingPersistenceTest {
         assertTrue("\"pixelPoint\":\"NONE\"" in malformed)
         assertTrue("\"coordinateSpace\":\"NONE\"" in malformed)
         assertTrue("\"confidence\":\"NOT_RECORDED\"" in malformed)
-        assertTrue("\"rawOutput\":\"not a point\"" in malformed)
+        assertTrue("\"rawOutput\":\"NOT_RECORDED\"" in malformed)
+        assertTrue("not a point" !in malformed)
 
         val timeoutRoot = Files.createTempDirectory("visual-timeout-")
         process(timeoutRoot, configuredProvider(

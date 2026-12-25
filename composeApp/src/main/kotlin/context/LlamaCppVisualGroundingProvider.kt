@@ -239,7 +239,6 @@ class LlamaCppVisualGroundingProvider(
                 "modelImageEncodingTimeMs" to processResult.imageEncodingMillis?.toString().orStatus("NOT_RECORDED"),
                 "modelLoadTimeMs" to processResult.modelLoadMillis?.toString().orStatus("NOT_RECORDED"),
                 "inferenceTimeMs" to processResult.generationMillis?.toString().orStatus("NOT_RECORDED"),
-                "rawModelOutput" to processResult.output.takeLast(MAX_RECORDED_OUTPUT_CHARS),
                 "coordinateFormat" to "MODEL_0_TO_1000_NORMALIZED_TO_NORMALIZED_CROP"
             )
             if (processResult.exitCode != 0) {

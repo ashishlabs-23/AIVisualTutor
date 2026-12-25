@@ -81,7 +81,7 @@ class ModelCapabilityDetector(
     private fun validLocalTarget(target: LocalTarget?): Boolean = when (target) {
         is LocalTarget.Process -> target.executableId.isNotBlank()
         is LocalTarget.PinnedLoopback ->
-            target.host in setOf("127.0.0.1", "::1") && target.port in 1..65535
+            privacy.OutboundPolicy.isLoopbackTarget(target.host, target.port)
         null -> false
     }
 }

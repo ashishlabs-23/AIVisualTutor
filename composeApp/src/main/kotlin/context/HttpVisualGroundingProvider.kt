@@ -1,5 +1,8 @@
 package context
 
+import privacy.ApprovedPayload
+import privacy.OutboundPolicy
+import privacy.OutboundPolicyViolation
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -27,6 +30,9 @@ data class HttpVisualGroundingConfiguration(
         require(timeoutMillis > 0) { "Visual-grounding timeout must be positive." }
         require(maxPayloadBytes > 0) { "Max payload bytes must be positive." }
     }
+
+    override fun toString(): String =
+        "HttpVisualGroundingConfiguration(enabled=$enabled, endpointConfigured=${endpoint != null}, hasApiKey=${!apiKey.isNullOrBlank()})"
 
     companion object {
         const val ENABLE_PROPERTY = "aivt.visual.http.enabled"
@@ -99,7 +105,10 @@ fun interface HttpTransport {
 class DefaultHttpTransport(
     private val client: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(10))
-        .build()
+        .proxy(HttpClient.Builder.NO_PROXY)
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build(),
+    private val outboundPolicy: OutboundPolicy = OutboundPolicy.DEFAULT
 ) : HttpTransport {
     override suspend fun send(
         uri: URI,
@@ -107,25 +116,33 @@ class DefaultHttpTransport(
         timeoutMillis: Long,
         apiKey: String?
     ): HttpResponsePayload = withContext(Dispatchers.IO) {
-        val requestBuilder = HttpRequest.newBuilder()
-            .uri(uri)
+        outboundPolicy.requireAllowed(uri)
+        outboundPolicy.requireSafeClient(client)
+        val payload = ApprovedPayload.local(outboundPolicy, uri, requestJson.toByteArray(Charsets.UTF_8))
+        val requestBuilder = HttpRequest.newBuilder(payload.destination)
             .timeout(Duration.ofMillis(timeoutMillis))
             .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(requestJson))
-
+            .POST(HttpRequest.BodyPublishers.ofByteArray(payload.bytes()))
         apiKey?.takeIf(String::isNotBlank)?.let { key ->
+            if (key.any { it < ' ' || it > '~' }) throw OutboundPolicyViolation("outbound_header_blocked")
             requestBuilder.header("Authorization", "Bearer $key")
         }
-
+        // Revalidate immediately before the only dispatch. Never retry or follow Location.
+        outboundPolicy.requireAllowed(uri)
+        outboundPolicy.requireSafeClient(client)
         val response = client.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofString())
+        if (response.statusCode() in 300..399) throw OutboundPolicyViolation("outbound_redirect_blocked")
         HttpResponsePayload(response.statusCode(), response.body())
     }
 }
 
-/** Executes visual grounding through an OpenAI-compatible multimodal endpoint (vLLM, llama-server, or remote service). */
+/** Executes visual grounding through an OpenAI-compatible multimodal endpoint (pinned local vLLM or llama-server). */
 class HttpVisualGroundingProvider(
     private val configuration: HttpVisualGroundingConfiguration = HttpVisualGroundingConfiguration.fromSystemProperties(),
-    private val transport: HttpTransport = DefaultHttpTransport()
+    private val transport: HttpTransport = DefaultHttpTransport(
+        outboundPolicy = OutboundPolicy.localOnly(configuration.endpoint)
+    ),
+    private val outboundPolicy: OutboundPolicy = OutboundPolicy.localOnly(configuration.endpoint)
 ) : VisualGroundingProvider {
 
     override val providerId: String = "http-uground-v1-2b"
@@ -137,7 +154,7 @@ class HttpVisualGroundingProvider(
         val metadata = mapOf(
             "provider" to providerId,
             "model" to configuration.modelId,
-            "endpoint" to (configuration.endpoint ?: "NOT_CONFIGURED"),
+            "endpoint" to if (configuration.endpoint == null) "NOT_CONFIGURED" else "CONFIGURED",
             "configured" to configuration.enabled.toString(),
             "timeoutMillis" to configuration.timeoutMillis.toString(),
             "hasApiKey" to (configuration.apiKey != null).toString(),
@@ -166,8 +183,15 @@ class HttpVisualGroundingProvider(
         if (uri == null || (uri.scheme != "http" && uri.scheme != "https") || uri.host == null) {
             return VisualGroundingPreflight(
                 GroundingProviderAvailability.UNAVAILABLE,
-                "invalid_endpoint_uri: $endpointStr",
+                "invalid_endpoint_uri",
                 metadata + ("failureCategory" to "PROVIDER_UNAVAILABLE")
+            )
+        }
+        if (!outboundPolicy.allows(uri)) {
+            return VisualGroundingPreflight(
+                GroundingProviderAvailability.UNAVAILABLE,
+                "outbound_destination_blocked",
+                metadata + ("failureCategory" to "OUTBOUND_POLICY_BLOCKED")
             )
         }
         return VisualGroundingPreflight(
@@ -219,11 +243,12 @@ class HttpVisualGroundingProvider(
         val requestJson = buildOpenAiVisionPayload(configuration.modelId, base64Image, promptText)
 
         val responsePayload = try {
+            outboundPolicy.requireAllowed(uri)
             transport.send(uri, requestJson, configuration.timeoutMillis, configuration.apiKey)
         } catch (e: HttpTimeoutException) {
             return failureResult("request_timeout", started, imageEncodingMillis, failureCategory = "INFERENCE_TIMEOUT")
         } catch (e: IOException) {
-            return failureResult("connection_failed: ${e.message}", started, imageEncodingMillis, failureCategory = "PROVIDER_UNAVAILABLE")
+            return failureResult("connection_failed", started, imageEncodingMillis, failureCategory = "PROVIDER_UNAVAILABLE")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -233,10 +258,9 @@ class HttpVisualGroundingProvider(
         val latencyMillis = (System.nanoTime() - started) / 1_000_000
         val commonMetadata = mapOf(
             "model" to configuration.modelId,
-            "endpoint" to configuration.endpoint!!,
+            "endpoint" to "PINNED_LOOPBACK",
             "cropPngEncodingTimeMs" to imageEncodingMillis.toString(),
             "httpStatusCode" to responsePayload.statusCode.toString(),
-            "rawModelOutput" to responsePayload.body.takeLast(4096),
             "coordinateFormat" to "MODEL_0_TO_1000_NORMALIZED_TO_NORMALIZED_CROP"
         )
 

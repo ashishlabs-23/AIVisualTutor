@@ -26,6 +26,8 @@ open class BlenderApplicationAdapter(
     val authToken: String? = null,
     val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
     private val httpClient: HttpClient = HttpClient.newBuilder()
+        .proxy(HttpClient.Builder.NO_PROXY)
+        .followRedirects(HttpClient.Redirect.NEVER)
         .connectTimeout(Duration.ofMillis(timeoutMillis))
         .build()
 ) : ApplicationAdapter, BlenderStateProvider {
@@ -50,10 +52,11 @@ open class BlenderApplicationAdapter(
     init {
         require(port in 1..65535) { "Port must be in 1..65535" }
         require(host == "127.0.0.1" || host == "localhost") { "Adapter must bind to loopback address" }
+        privacy.OutboundPolicy.DEFAULT.requireSafeClient(httpClient)
         require(timeoutMillis > 0) { "Timeout must be positive" }
     }
 
-    private val baseUri: String get() = "http://$host:$port"
+    private val baseUri: String get() = "http://127.0.0.1:$port"
 
     override suspend fun checkHealth(): AdapterHealth = withContext(Dispatchers.IO) {
         val checkedAt = Instant.now()

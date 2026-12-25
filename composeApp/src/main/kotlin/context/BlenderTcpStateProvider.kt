@@ -29,7 +29,7 @@ class BlenderTcpStateProvider(
     override suspend fun observe(): BlenderStateObservation = withContext(Dispatchers.IO) {
         for (attempt in 1..2) {
             try {
-                return@withContext Socket().use { socket ->
+                return@withContext Socket(java.net.Proxy.NO_PROXY).use { socket ->
                     socket.connect(InetSocketAddress(host, port), timeoutMillis)
                     socket.soTimeout = timeoutMillis
                     val input = ResponseReader(socket.getInputStream())

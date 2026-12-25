@@ -1,5 +1,7 @@
 # AI Visual Tutor
 
+> **Integration build:** Built-in cloud AI calls are disabled even with API keys. See [outbound policy](docs/B1_OUTBOUND_POLICY.md). On Windows, select **Detect active app** and focus the intended window within three seconds. [Discovery and verification limits](validation/universal/a2-b1.md).
+
 AI Visual Tutor is an intelligent Windows desktop application built with Kotlin, Compose Multiplatform Desktop, and a .NET capture bridge. It combines guided tutorial workflows, transparent click-through screen overlays, closed-loop application state verification, an evidence-adaptive pedagogical fading engine, dynamic target positioning, and an interactive conversational AI framework.
 
 ---

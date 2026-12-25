@@ -1,5 +1,8 @@
 package overlay
 
+import adapter.TutorialModules
+import adapter.blender.BlenderModule
+
 import adapter.AdapterVersionInfo
 import adapter.AdapterVersionResult
 import adapter.BlenderApplicationAdapter
@@ -338,7 +341,7 @@ class Live3DObjectHighlightingPipelineTest {
         }
 
         val controller = TutorController(
-            blenderAdapter = mockAdapter,
+            modules = TutorialModules(BlenderModule(mockAdapter)),
             targetPositioningService = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
         )
 

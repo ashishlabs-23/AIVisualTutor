@@ -50,10 +50,7 @@ import context.GroundingMode
 import context.GroundingRequest
 import context.ScreenToScreenshotTransform
 import context.ApplicationContext
-import context.BlenderVerificationWorkflow
 import context.ExpectedState
-import context.VerificationResult
-import context.VerificationRun
 import models.HighlightRegion
 import bridge.WgcScreenCaptureService
 import bridge.FrozenSnapshotRegionCaptureService
@@ -79,7 +76,8 @@ fun main() {
     }
     application {
     val controller = remember { TutorController() }
-    val registry = remember { adapter.AdapterRegistry.desktop(controller.blenderAdapter) }
+    val registry = remember { controller.modules.registry() }
+
     val foreground = remember { WindowsApplicationContextProvider() }
     var discoveryMessage by remember { mutableStateOf<String?>(null) }
     var pendingChoice by remember { mutableStateOf<Pair<ApplicationContext, List<String>>?>(null) }
@@ -102,7 +100,6 @@ fun main() {
     val lifecycleLogger = remember { StderrContextLogger() }
     val globalCaptureHotkey = remember { GlobalCaptureHotkey(logger = lifecycleLogger) }
     val contextProcessor = remember { ContextProcessor(logger = lifecycleLogger) }
-    val blenderVerificationWorkflow = remember { BlenderVerificationWorkflow() }
     val groundingExperimentRunner = remember { GroundingExperimentRunner() }
     val regionCapture = remember { WgcScreenCaptureService(lifecycleLogger) }
     val selectionController = remember { RegionSelectionController(lifecycleLogger) }
@@ -120,98 +117,46 @@ fun main() {
     var previewEvidence by remember { mutableStateOf(ui.ScreenshotPreviewEvidence.pending(null)) }
     var captureStatus by remember { mutableStateOf<String?>(null) }
     var isCaptureInProgress by remember { mutableStateOf(false) }
-    var blenderVerificationRun by remember { mutableStateOf<VerificationRun?>(null) }
-    var isBlenderVerificationBusy by remember { mutableStateOf(false) }
-    var blenderVerificationFeedback by remember { mutableStateOf<String?>(null) }
     var groundingApplicationContext by remember { mutableStateOf<ApplicationContext?>(null) }
     var groundingDesktopRegion by remember { mutableStateOf<Rectangle?>(null) }
     var previewExperimentCaseId by remember { mutableStateOf("PREVIEW_${UUID.randomUUID()}") }
     var isAvatarVisible by remember { mutableStateOf(true) }
-    var isBlenderConnected by remember { mutableStateOf(false) }
-
-    LaunchedEffect(blenderVerificationWorkflow, controller.state.selectedApplication) {
-        isBlenderConnected = false
-        if (controller.state.selectedApplication != models.ApplicationType.BLENDER) return@LaunchedEffect
+    val module = controller.activeModule
+    val sessionId = controller.sessionContext.sessionId
+    var connected by remember(sessionId) { mutableStateOf(false) }
+    val companionContext = ui.avatar.CompanionContext.resolve(
+        controller.state.selectedApplication.displayName, controller.discoveredTarget != null,
+        module != null, connected
+    )
+    LaunchedEffect(sessionId, module) {
+        if (module == null) return@LaunchedEffect
         while (true) {
-            val connected = try {
-                val obs = blenderVerificationWorkflow.provider.observe()
-                obs.status == context.BlenderObservationStatus.AVAILABLE
-            } catch (_: Exception) {
-                false
-            }
-            isBlenderConnected = connected
+            connected = try { module.isAvailable() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { false }
             delay(2500)
         }
     }
 
-    fun captureBlenderBaseline(expected: ExpectedState) {
-        previewScope.launch {
-            if (isBlenderVerificationBusy) return@launch
-            isBlenderVerificationBusy = true
-            blenderVerificationFeedback = "Connecting to Blender and capturing baseline..."
+    var isVerificationBusy by remember(sessionId) { mutableStateOf(false) }
+    var verificationJob by remember(sessionId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(sessionId) { onDispose { verificationJob?.cancel() } }
+    fun autoVerifyAction(expected: ExpectedState) {
+        if (isVerificationBusy || module == null) return
+        val step = controller.currentStep
+        verificationJob = previewScope.launch {
+            isVerificationBusy = true
             try {
-                val run = blenderVerificationWorkflow.captureBaseline(expected)
-                blenderVerificationRun = run
-                blenderVerificationFeedback =
-                    "Baseline captured from ${run.baseline?.sceneName ?: "the active scene"} in Blender."
-            } catch (exception: kotlinx.coroutines.CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                blenderVerificationRun = null
-                blenderVerificationFeedback =
-                    "Baseline unavailable: ${exception.message ?: "Could not capture Blender state."} Enable the AI Visual Tutor State Adapter in Blender."
-            } finally {
-                isBlenderVerificationBusy = false
-            }
-        }
-    }
-
-    fun verifyBlenderAction(expected: ExpectedState) {
-        previewScope.launch {
-            if (isBlenderVerificationBusy) return@launch
-            val run = blenderVerificationRun
-            if (run == null || run.expected != expected) {
-                blenderVerificationFeedback = "Capture a new baseline for the selected operation first."
-                return@launch
-            }
-            isBlenderVerificationBusy = true
-            blenderVerificationFeedback = "Checking the current Blender scene..."
-            try {
-                val result: VerificationResult = blenderVerificationWorkflow.verifyAction(run)
-                blenderVerificationFeedback = "${result.status}: ${result.explanation} (saved run ${result.runId})"
-                blenderVerificationRun = null
-                controller.recordVerificationResult(result, expected)
-            } catch (exception: kotlinx.coroutines.CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                blenderVerificationFeedback =
-                    "Verification could not be saved: ${exception.message ?: "Unexpected error."}"
-            } finally {
-                isBlenderVerificationBusy = false
-            }
-        }
-    }
-
-    fun autoVerifyBlenderAction(expected: ExpectedState) {
-        previewScope.launch {
-            if (isBlenderVerificationBusy) return@launch
-            isBlenderVerificationBusy = true
-            blenderVerificationFeedback = "Auto-monitoring: capturing baseline in Blender..."
-            try {
-                val run = blenderVerificationWorkflow.captureBaseline(expected)
-                blenderVerificationRun = run
-                blenderVerificationFeedback = "Baseline recorded. Perform the action in Blender (auto-detecting state changes)..."
-                val result: VerificationResult = blenderVerificationWorkflow.autoVerifyAction(run)
-                blenderVerificationFeedback = "${result.status}: ${result.explanation}"
-                blenderVerificationRun = null
-                controller.recordVerificationResult(result, expected)
+                val result = module.verify(expected) ?: return@launch
+                if (sessionId == controller.sessionContext.sessionId && step == controller.currentStep) {
+                    controller.recordVerificationResult(result, expected)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (exception: Exception) {
-                blenderVerificationFeedback =
-                    "Auto-verification notice: ${exception.message ?: "Could not complete automatically; use manual verification."}"
+            } catch (_: Exception) {
+                discoveryMessage = "Automatic verification unavailable. Check the target and try again."
             } finally {
-                isBlenderVerificationBusy = false
+                isVerificationBusy = false
             }
         }
     }
@@ -390,11 +335,35 @@ fun main() {
         size = DpSize(440.dp, 260.dp)
     )
 
+    fun detectTarget() {
+        if (!scanning) previewScope.launch {
+            scanning = true
+            val revision = ++discoveryRevision
+            discoveryMessage = "Focus your target window within 3 seconds…"
+            try {
+                delay(3000)
+                val window = foreground.current()
+                if (revision == discoveryRevision) discover(window)
+            } finally {
+                scanning = false
+                if (controller.currentStep != null) discoveryMessage = null
+            }
+        }
+    }
+
     AvatarWindow(
+        onCompanionAction = {
+            isPanelExpanded = true
+            when (companionContext.mode) {
+                ui.avatar.AssistanceMode.VISUAL_ONLY -> previewScope.launch { openRegionSelector() }
+                ui.avatar.AssistanceMode.UNBOUND, ui.avatar.AssistanceMode.DISCONNECTED -> detectTarget()
+                ui.avatar.AssistanceMode.LIVE -> Unit
+            }
+        },
         controller = controller,
         overlayManager = overlayManager,
-        isBlenderConnected = isBlenderConnected,
-        isVerificationBusy = isBlenderVerificationBusy,
+        companionContext = companionContext,
+        isVerificationBusy = isVerificationBusy,
         visible = isTutorWindowsVisible && isAvatarVisible,
         isWorkspaceOpen = isPanelExpanded,
         onToggleWorkspace = { isPanelExpanded = !isPanelExpanded },
@@ -430,25 +399,11 @@ fun main() {
         if (isPanelExpanded) {
             TutorPanel(
                 discoveryMessage = discoveryMessage,
-                onDetectTarget = {
-                    if (!scanning) previewScope.launch {
-                        scanning = true
-                        val revision = ++discoveryRevision
-                        discoveryMessage = "Focus your target window within 3 seconds…"
-                        try {
-                            delay(3000)
-                            val window = foreground.current()
-                            if (revision == discoveryRevision) discover(window)
-                        } finally {
-                            scanning = false
-                            if (controller.currentStep != null) discoveryMessage = null
-                        }
-                    }
-                },
+                onDetectTarget = ::detectTarget,
                 onResetTarget = {
                     discoveryRevision++
                     registry.forget()
-                    controller.selectApplication(models.ApplicationType.BLENDER)
+                    controller.selectApplication(controller.modules.primary.application)
                     discoveryMessage = null
                 },
                 controller = controller,
@@ -468,12 +423,8 @@ fun main() {
                     previewScope.launch { capturePreviousWindow() }
                 },
                 captureStatus = captureStatus,
-                blenderVerificationBaselineExpected = blenderVerificationRun?.expected,
-                isBlenderVerificationBusy = isBlenderVerificationBusy,
-                blenderVerificationFeedback = blenderVerificationFeedback,
-                onCaptureBlenderBaseline = ::captureBlenderBaseline,
-                onVerifyBlenderAction = ::verifyBlenderAction,
-                onAutoVerifyBlenderAction = ::autoVerifyBlenderAction,
+                isVerificationBusy = isVerificationBusy,
+                onAutoVerifyAction = ::autoVerifyAction,
                 onRequestScreenshotHelp = {
                     previewScope.launch {
                         controller.requestScreenshotHelp(
@@ -495,12 +446,12 @@ fun main() {
                         )
                     }
                 },
-                isBlenderConnected = isBlenderConnected
+                companionContext = companionContext
             )
         } else {
             TutorDock(
                 onClick = { isPanelExpanded = true },
-                avatarState = if (isBlenderConnected) AvatarPresentationState.COMPACT else AvatarPresentationState.OFFLINE
+                avatarState = if (companionContext.available) AvatarPresentationState.COMPACT else AvatarPresentationState.OFFLINE
             )
         }
     }

@@ -55,7 +55,7 @@ import tutor.TutorConversationState
  * Adheres strictly to the "AI Visual Tutor — Avatar States & PRD" design specification.
  *
  * Official Palette:
- * - Primary Orange: #F5792A (Blender warm orange)
+ * - Primary Orange: #F5792A (warm orange)
  * - Accent: #FFA757 (Soft orange glow)
  * - Dark UI: #1E2127 (Graphite bubble background)
  * - Surface: #282F38 (Card surface)
@@ -69,6 +69,8 @@ fun InstructionBubble(
     totalSteps: Int?,
     instructionText: String?,
     targetControlName: String? = null,
+    companionContext: CompanionContext = CompanionContext("Application", AssistanceMode.LIVE),
+    presentation: AvatarPresentationState = AvatarPresentationState.IDLE,
     statusLabel: String = "Ready",
     statusColor: Color = Color(0xFFF5792A),
     isHighlightBusy: Boolean = false,
@@ -101,9 +103,9 @@ fun InstructionBubble(
     var isErrorDismissed by remember(conversationState) { mutableStateOf(false) }
     var followUpDraft by remember { mutableStateOf("") }
 
-    val isOffline = statusLabel.contains("Offline", ignoreCase = true) || statusLabel.contains("No Blender", ignoreCase = true)
-    val isSuccess = statusLabel.contains("Great job", ignoreCase = true) || statusLabel.contains("Success", ignoreCase = true)
-    val isThinking = statusLabel.contains("Thinking", ignoreCase = true) || isHighlightBusy || isExplainBusy || isThinkingQuery
+    val isOffline = presentation == AvatarPresentationState.OFFLINE
+    val isSuccess = presentation == AvatarPresentationState.SUCCESS
+    val isThinking = presentation == AvatarPresentationState.THINKING || isHighlightBusy || isExplainBusy || isThinkingQuery
     val isGreeting = (stepNumber == null || stepNumber == 0) && instructionText.isNullOrBlank() && !isOffline
 
     Column(
@@ -152,7 +154,7 @@ fun InstructionBubble(
                 isGreeting -> "Hi! 👋"
                 isSuccess -> "Great job! 🎉"
                 isThinking -> "Finding the ${targetControlName ?: "menu"}..."
-                isOffline -> "No Blender Detected 💤"
+                isOffline -> companionContext.status
                 else -> if (!targetControlName.isNullOrBlank()) "Let's locate $targetControlName!" else "Active Step"
             }
 
@@ -185,17 +187,17 @@ fun InstructionBubble(
         // 2. Main Instruction or State Description Text
         val bodyText = when {
             isGreeting ->
-                "I'm your AI Visual Tutor. Shall we create something together?"
+                companionContext.greeting
             isSuccess ->
-                "You've successfully created the UV Sphere!"
+                "This step is verified. You can continue when ready."
             isThinking ->
-                "Analyzing Blender window layout. Please wait a moment."
+                "Checking the ${companionContext.name} layout. Please wait a moment."
             isOffline ->
-                "I couldn't find Blender. Please open Blender and I'll be right here."
+                companionContext.greeting
             !instructionText.isNullOrBlank() ->
                 instructionText
             else ->
-                "Ready to guide. Enter a 3D goal or select a tutorial step to begin."
+                "Ready to guide. Enter a goal or select a tutorial step to begin."
         }
 
         Text(
@@ -448,7 +450,7 @@ fun InstructionBubble(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Start a tutorial",
+                        text = companionContext.actionLabel,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
@@ -479,12 +481,12 @@ fun InstructionBubble(
                     .fillMaxWidth()
                     .background(surfaceColor, RoundedCornerShape(12.dp))
                     .border(1.dp, primaryOrange.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                    .clickable { onHighlightClick() }
+                    .clickable { onStartTutorialClick() }
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Retry Connection",
+                    text = companionContext.actionLabel,
                     color = primaryOrange,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.5.sp

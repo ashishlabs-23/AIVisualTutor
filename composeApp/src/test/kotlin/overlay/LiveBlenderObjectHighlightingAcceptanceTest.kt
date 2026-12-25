@@ -1,5 +1,8 @@
 package overlay
 
+import adapter.TutorialModules
+import adapter.blender.BlenderModule
+
 import adapter.AdapterHealthStatus
 import adapter.AdapterSnapshotResult
 import adapter.BlenderApplicationAdapter
@@ -46,7 +49,7 @@ class LiveBlenderObjectHighlightingAcceptanceTest {
             val adapter = BlenderApplicationAdapter(port = port, timeoutMillis = 1500)
             val service = DynamicTargetPositioningService(blenderAdapter = adapter)
             val controller = TutorController(
-                blenderAdapter = adapter,
+                modules = TutorialModules(BlenderModule(adapter)),
                 targetPositioningService = service
             )
 

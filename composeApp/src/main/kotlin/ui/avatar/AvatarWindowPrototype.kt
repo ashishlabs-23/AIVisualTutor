@@ -38,7 +38,7 @@ import androidx.compose.ui.window.rememberWindowState
 /**
  * Phase 1 Native Window Proof:
  * Displays a transparent, undecorated native window hosting the robot avatar
- * and minimal instruction bubble beside Blender.
+ * and minimal instruction bubble beside the target.
  *
  * Verifies:
  * 1. Windows DWM transparent composition with zero black background artifacts.
@@ -166,18 +166,19 @@ fun AvatarWindowPrototype(
 
                         // Interactive Instruction Bubble
                         val instruction = when (presentationState) {
-                            AvatarPresentationState.SUCCESS -> "Action verified in Blender! Ready for next step."
-                            AvatarPresentationState.THINKING -> "Analyzing the 3D scene and computing next guidance..."
-                            AvatarPresentationState.OFFLINE -> "Blender adapter is offline. Start the state server in Blender."
+                            AvatarPresentationState.SUCCESS -> "Action verified! Ready for next step."
+                            AvatarPresentationState.THINKING -> "Analyzing the window and computing next guidance..."
+                            AvatarPresentationState.OFFLINE -> "Select an application to begin."
                             AvatarPresentationState.RECOVERY -> "We noticed an issue. Try selecting the object first."
-                            else -> "Press Shift+A and select Mesh -> UV Sphere to add the 3D sphere."
+                            else -> "Select the highlighted menu to continue."
                         }
 
                         InstructionBubble(
+                            presentation = presentationState,
                             stepNumber = stepIndex,
                             totalSteps = 4,
                             instructionText = instruction,
-                            targetControlName = if (presentationState == AvatarPresentationState.POINTING) "3D Viewport -> Add Menu" else null,
+                            targetControlName = if (presentationState == AvatarPresentationState.POINTING) "Add menu" else null,
                             statusLabel = presentationState.defaultStatusLabel,
                             statusColor = when (presentationState) {
                                 AvatarPresentationState.SUCCESS -> Color(0xFF22C55E)
@@ -192,7 +193,7 @@ fun AvatarWindowPrototype(
                                 presentationState = AvatarPresentationState.POINTING
                             },
                             onExplainClick = {
-                                actionFeedback = "💡 Concept: UV spheres provide uniform radial vertex topology."
+                                actionFeedback = "💡 Concept: The highlighted menu contains the next command."
                             }
                         )
                     }

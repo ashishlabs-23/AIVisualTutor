@@ -51,12 +51,45 @@ sealed interface BlenderCaptureResult {
 /**
  * Service contract for capturing the real Blender application screen.
  */
-interface BlenderScreenCaptureService {
+interface BlenderScreenCaptureService : WindowCapturePort {
     suspend fun captureBlenderWorkspace(
         excludeOverlayAction: (suspend () -> Unit)? = null,
         restoreOverlayAction: (suspend () -> Unit)? = null
     ): BlenderCaptureResult
+
+    override suspend fun captureWindow(
+        excludeOverlayAction: (suspend () -> Unit)?,
+        restoreOverlayAction: (suspend () -> Unit)?
+    ): WindowCaptureResult = when (val result = captureBlenderWorkspace(
+        excludeOverlayAction = excludeOverlayAction,
+        restoreOverlayAction = restoreOverlayAction
+    )) {
+        is BlenderCaptureResult.Success -> WindowCaptureResult.Success(
+            result.image, result.pngPath, result.windowInfo.toCaptureInfo(), result.capturedAt
+        )
+        is BlenderCaptureResult.BlenderNotRunning -> WindowCaptureResult.NotRunning(result.message)
+        is BlenderCaptureResult.BlenderMinimized -> WindowCaptureResult.Minimized(
+            result.windowInfo.toCaptureInfo(), result.message
+        )
+        is BlenderCaptureResult.WindowNotFound -> WindowCaptureResult.WindowNotFound(result.message)
+        is BlenderCaptureResult.CaptureFailed -> WindowCaptureResult.CaptureFailed(result.diagnostic, result.cause)
+        is BlenderCaptureResult.InvalidImage -> WindowCaptureResult.InvalidImage(result.diagnostic)
+    }
 }
+
+/** Keeps the default application-specific implementation outside the coordinator. */
+fun defaultWindowCapturePort(): WindowCapturePort = RobotBlenderScreenCaptureService()
+
+private fun BlenderWindowInfo.toCaptureInfo() = WindowCaptureInfo(
+    hwnd = hwnd,
+    processId = processId,
+    title = title,
+    bounds = Rectangle(bounds),
+    isVisible = isVisible,
+    isMinimized = isMinimized,
+    isMaximized = isMaximized,
+    isForeground = isForeground
+)
 
 /**
  * Java Robot-based capture service that targets the Blender window.

@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import models.ApplicationType
 import models.HighlightRegion
 import models.SessionContext
@@ -41,11 +40,14 @@ class TutorController(
     loadMockTutorialByDefault: Boolean = false,
     screenshotHelpCoordinatorFactory: ((TutorController) -> ScreenshotHelpCoordinator)? = null,
     recoveryCoordinatorFactory: ((TutorController) -> ClosedLoopRecoveryCoordinator)? = null,
-    val blenderAdapter: adapter.BlenderApplicationAdapter = adapter.BlenderApplicationAdapter(),
+    val modules: adapter.TutorialModules = adapter.desktopTutorialModules(),
     conversationCoordinatorFactory: ((TutorController) -> TutorConversationCoordinator)? = null
 ) {
-    val targetPositioningService: DynamicTargetPositioningService =
-        targetPositioningService ?: DynamicTargetPositioningService(blenderAdapter = blenderAdapter)
+    private val injectedPositioning = targetPositioningService
+    val activeModule: adapter.TutorialModule?
+        get() = modules.resolve(state.selectedApplication, discoveredTarget)
+    private val positioning get() = activeModule?.let { injectedPositioning ?: it.positioning }
+    private fun abstain(reason: String) = TargetPositionResult(null, context.TargetLocalizationSource.ABSTAIN, 0.0, false, diagnostic = reason)
 
     private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -63,12 +65,12 @@ class TutorController(
     val conversationCoordinator: TutorConversationCoordinator =
         conversationCoordinatorFactory?.invoke(this) ?: TutorConversationCoordinator(this)
 
-    var sessionContext by mutableStateOf(SessionContext())
+    var sessionContext by mutableStateOf(SessionContext(application = modules.primary.application))
         private set
     private val mutableEvents = MutableSharedFlow<TutorEvent>(replay = 16, extraBufferCapacity = 16)
     val events = mutableEvents.asSharedFlow()
 
-    var state by mutableStateOf(TutorState())
+    var state by mutableStateOf(TutorState(selectedApplication = modules.primary.application))
         private set
 
     val goalProgressTracker: GoalProgressTracker = GoalProgressTracker()
@@ -86,9 +88,7 @@ class TutorController(
     fun bindTarget(target: adapter.DiscoveredTarget): Boolean {
         if (activePlan != null || currentStep != null) return false
         if (discoveredTarget == target) return true
-        stopLiveTargetTracking()
-        screenshotHelpCoordinator.resetSync()
-        sessionContext.lastVisualContext?.image?.flush()
+        resetTargetState()
         sessionContext = SessionContext(sessionId = target.binding.sessionId, application = target.application)
         selectApplication(target.application)
         discoveredTarget = target
@@ -156,16 +156,8 @@ class TutorController(
         if (trimmed.isBlank()) {
             return null
         }
-        if (state.selectedApplication != ApplicationType.BLENDER) return null
-        val liveObs = recoveryCoordinator.workflow.lastObservation
-            ?: runBlocking { kotlin.runCatching { recoveryCoordinator.workflow.provider.observe() }.getOrNull() }
-        val activeObjectName = liveObs?.selectedObjects?.firstOrNull()
-            ?: liveObs?.objects?.find { it.selected == true }?.name
-            ?: liveObs?.objects?.find { it.type == "MESH" }?.name
-            ?: sessionContext.lastObservedState?.selectedObjects?.firstOrNull()
-            ?: sessionContext.lastObservedState?.objects?.find { it.type == "MESH" }?.name
-
-        val plan = goalPlanner.planGoal(trimmed, ApplicationType.BLENDER, activeObjectName = activeObjectName)
+        val plan = activeModule?.plan(trimmed, goalPlanner, recoveryCoordinator, sessionContext) ?: return null
+        if (plan.application != state.selectedApplication) return null
         activePlan = plan
         goalProgressState = goalProgressTracker.initializePlan(plan, preserveExistingProgress = false)
 
@@ -211,16 +203,8 @@ class TutorController(
         if (trimmed.isBlank()) {
             return null
         }
-        if (state.selectedApplication != ApplicationType.BLENDER) return null
-        val liveObs = recoveryCoordinator.workflow.lastObservation
-            ?: runBlocking { kotlin.runCatching { recoveryCoordinator.workflow.provider.observe() }.getOrNull() }
-        val activeObjectName = liveObs?.selectedObjects?.firstOrNull()
-            ?: liveObs?.objects?.find { it.selected == true }?.name
-            ?: liveObs?.objects?.find { it.type == "MESH" }?.name
-            ?: sessionContext.lastObservedState?.selectedObjects?.firstOrNull()
-            ?: sessionContext.lastObservedState?.objects?.find { it.type == "MESH" }?.name
-
-        val plan = goalPlanner.planGoal(trimmed, ApplicationType.BLENDER, activeObjectName = activeObjectName)
+        val plan = activeModule?.plan(trimmed, goalPlanner, recoveryCoordinator, sessionContext) ?: return null
+        if (plan.application != state.selectedApplication) return null
         activePlan = plan
         goalProgressState = goalProgressTracker.replan(plan)
         recoveryCoordinator.reset()
@@ -454,7 +438,7 @@ class TutorController(
                 customRationale = "Mismatch: ${diag.primaryMismatch.explanation}. Suggestion: ${diag.primaryMismatch.suggestedAction.description}"
             }
         } else if (result.status == context.VerificationStatus.UNCERTAIN && isVerifiedCurrentStep) {
-            customRationale = "Verification uncertain: ${result.explanation}. Step not confirmed; please check Blender."
+            customRationale = "Verification uncertain: ${result.explanation}. Step not confirmed; please check ${state.selectedApplication.displayName}."
         }
 
         state = state.copy(
@@ -599,7 +583,7 @@ class TutorController(
         excludeOverlayAction: (suspend () -> Unit)? = null,
         restoreOverlayAction: (suspend () -> Unit)? = null
     ): Boolean {
-        if (state.selectedApplication != ApplicationType.BLENDER) return false
+        if (activeModule?.supportsCapture != true) return false
         return screenshotHelpCoordinator.startCapture(excludeOverlayAction, restoreOverlayAction)
     }
 
@@ -627,22 +611,34 @@ class TutorController(
         val opName = result.operation.name.lowercase()
         val targetName = expected?.targetName ?: "object"
         return LearningTask(
-            taskId = "blender_${opName}_${targetName.lowercase()}",
-            skillId = "blender.operations",
+            taskId = "${state.selectedApplication.name.lowercase()}_${opName}_${targetName.lowercase()}",
+            skillId = "${state.selectedApplication.name.lowercase()}.operations",
             title = "${result.operation.name} $targetName",
-            objective = "Perform ${result.operation.name} on $targetName in Blender",
+            objective = "Perform ${result.operation.name} on $targetName in ${state.selectedApplication.displayName}",
             targetControlName = targetName,
             exactInstruction = "Perform ${result.operation.name} on $targetName.",
             conceptualHint = "Execute the ${result.operation.name} command for $targetName.",
-            reflectionQuestion = "Which Blender operation achieves ${result.operation.name} on $targetName?",
+            reflectionQuestion = "Which ${state.selectedApplication.displayName} operation achieves ${result.operation.name} on $targetName?",
             expectedState = expected
         )
+    }
+
+    private fun resetTargetState() {
+        stopLiveTargetTracking()
+        conversationCoordinator.clearHistory()
+        screenshotHelpCoordinator.resetSync()
+        sessionContext.lastVisualContext?.image?.flush()
+        lastPositionResult = null
+        state = state.copy(lastPedagogicalOutcome = null, currentHighlight = null)
     }
 
     fun selectApplication(application: ApplicationType) {
         if (application == state.selectedApplication) return
         discoveredTarget = null
-        if (sessionContext.application != application) sessionContext = SessionContext(application = application)
+        if (sessionContext.application != application) {
+            resetTargetState()
+            sessionContext = SessionContext(application = application)
+        }
         if (activePlan != null && activePlan?.application != application) {
             activePlan = null
         }
@@ -891,26 +887,19 @@ class TutorController(
 
     fun startLiveTargetTracking(intervalMillis: Long = 150L) {
         liveTrackingJob?.cancel()
+        val module = activeModule ?: return
+        val key = sessionContext.sessionId
         liveTrackingJob = controllerScope.launch {
-            var lastVersion: Long = -1L
-            var lastCounter: Long = -1L
-            while (isActive) {
-                if (state.selectedApplication == ApplicationType.BLENDER && state.screenAssistanceEnabled && !state.isPaused) {
-                    val ver = blenderAdapter.fetchVersion()
-                    if (ver is adapter.AdapterVersionResult.Success) {
-                        val changed = ver.info.snapshotVersion != lastVersion || ver.info.eventCounter != lastCounter
-                        if (changed) {
-                            lastVersion = ver.info.snapshotVersion
-                            lastCounter = ver.info.eventCounter
-                            resolveDynamicTarget()
-                        }
-                    } else if (ver is adapter.AdapterVersionResult.Unavailable) {
-                        if (lastPositionResult?.source == context.TargetLocalizationSource.BLENDER_3D_PROJECTION) {
-                            setHighlight(null)
-                        }
-                    }
+            var previous: adapter.TargetRevision? = null
+            while (isActive && sessionContext.sessionId == key) {
+                if (state.screenAssistanceEnabled && !state.isPaused) {
+                    val revision = module.revision()
+                    if (!isActive || sessionContext.sessionId != key) return@launch
+                    if (revision == null && lastPositionResult != null) setHighlight(null)
+                    if (revision != null && revision != previous) resolveDynamicTarget()
+                    previous = revision
                 }
-                kotlinx.coroutines.delay(intervalMillis)
+                delay(intervalMillis)
             }
         }
     }
@@ -934,23 +923,24 @@ class TutorController(
         screenshot: BufferedImage? = null
     ): TargetPositionResult {
         val requestSession = sessionContext.sessionId
-        val step = currentStep?.takeIf { state.selectedApplication == ApplicationType.BLENDER } ?: return TargetPositionResult(
+        val step = currentStep ?: return TargetPositionResult(
             region = null,
             source = context.TargetLocalizationSource.ABSTAIN,
             confidence = 0.0,
             isSemanticallyVerified = false,
             diagnostic = "No active tutorial step"
         )
-        val result = targetPositioningService.resolveTarget(
+        val service = positioning ?: return abstain("No target locator for this application")
+        val result = service.resolveTarget(
             step = step,
             appContext = appContext,
             screenshot = screenshot
         )
-        if (requestSession != sessionContext.sessionId || step != currentStep) return result
+        if (requestSession != sessionContext.sessionId || step != currentStep) return abstain("Target changed")
         lastPositionResult = result
         if (result.region != null) {
             setHighlight(result.region)
-        } else if (result.source == context.TargetLocalizationSource.BLENDER_3D_PROJECTION) {
+        } else {
             setHighlight(null)
         }
         return result
@@ -968,6 +958,8 @@ class TutorController(
         if (!state.screenAssistanceEnabled) {
             state = state.copy(screenAssistanceEnabled = true)
         }
+        val requestSession = sessionContext.sessionId
+        val requestStep = currentStep
         val matchingStep = stepsForCurrentApp().find {
             it.targetControlName.equals(targetName, ignoreCase = true) ||
             it.title.contains(targetName, ignoreCase = true) ||
@@ -984,11 +976,13 @@ class TutorController(
             targetRegion = HighlightRegion(100f, 100f, 120f, 40f)
         )
 
-        val result = targetPositioningService.resolveTarget(
+        val service = positioning ?: return abstain("No target locator for this application")
+        val result = service.resolveTarget(
             step = matchingStep,
             appContext = appContext,
             screenshot = screenshot
         )
+        if (requestSession != sessionContext.sessionId || requestStep != currentStep) return abstain("Target changed")
         if (result.region != null) {
             setHighlight(result.region)
         }

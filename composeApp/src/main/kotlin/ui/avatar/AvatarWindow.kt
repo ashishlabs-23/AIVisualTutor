@@ -55,7 +55,7 @@ import tutor.TutorConversationState
  * Production Integrated Avatar Window for AI Visual Tutor.
  *
  * Coordinates:
- * - Transparent native window beside Blender.
+ * - Transparent native window beside the active application.
  * - Authoritative state reflection from [TutorController].
  * - Real target grounding via [OverlayManager] and [tutor.DynamicTargetPositioningService].
  * - Target-aware dynamic gaze and articulated pointing gestures via [TargetGuidanceCalculator].
@@ -67,7 +67,8 @@ import tutor.TutorConversationState
 fun AvatarWindow(
     controller: TutorController,
     overlayManager: OverlayManager,
-    isBlenderConnected: Boolean,
+    companionContext: CompanionContext,
+    onCompanionAction: () -> Unit,
     isVerificationBusy: Boolean = false,
     visible: Boolean = true,
     isWorkspaceOpen: Boolean = false,
@@ -118,7 +119,7 @@ fun AvatarWindow(
     }
 
     // Clear feedback when step advances
-    LaunchedEffect(state.currentStepIndex) {
+    LaunchedEffect(controller.sessionContext.sessionId, state.currentStepIndex) {
         highlightFeedback = null
         isRecoveryActive = false
     }
@@ -144,7 +145,7 @@ fun AvatarWindow(
 
     // Authoritative presentation state resolution enforcing precedence
     val presentationState = AvatarStateMachine.resolvePresentationState(
-        isBlenderConnected = isBlenderConnected,
+        isTargetAvailable = companionContext.available,
         isCompact = isCompact,
         isVerificationBusy = isVerificationBusy,
         isThinking = isHighlightBusy || isExplainBusy,
@@ -277,7 +278,7 @@ fun AvatarWindow(
     val isDirectionalGuidancePermitted = (presentationState == AvatarPresentationState.POINTING ||
         presentationState == AvatarPresentationState.GUIDING ||
         presentationState == AvatarPresentationState.WAITING_FOR_USER) &&
-        isBlenderConnected &&
+        companionContext.canPoint &&
         !isVerificationBusy
 
     val guidanceTarget = if (guidanceGeometry.isGuidanceUsable && isDirectionalGuidancePermitted) {
@@ -406,8 +407,8 @@ fun AvatarWindow(
                                         fontSize = 11.sp
                                     )
                                     Text(
-                                        text = if (isBlenderConnected) "● Connected" else "● Disconnected",
-                                        color = if (isBlenderConnected) Color(0xFF22C55E) else Color(0xFFEF4444),
+                                        text = companionContext.status,
+                                        color = if (companionContext.canPoint) Color(0xFF22C55E) else Color(0xFFEF4444),
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -527,6 +528,8 @@ fun AvatarWindow(
                                 }
 
                                 InstructionBubble(
+                                    companionContext = companionContext,
+                                    presentation = presentationState,
                                     stepNumber = stepNumber,
                                     totalSteps = totalStepsCount,
                                     instructionText = step?.instruction,
@@ -540,14 +543,16 @@ fun AvatarWindow(
                                         coroutineScope.launch {
                                             if (isHighlightBusy) return@launch
                                             isHighlightBusy = true
-                                            highlightFeedback = "Resolving target in Blender..."
+                                            highlightFeedback = "Resolving target in ${companionContext.name}…"
                                             try {
+                                                val requestedSession = controller.sessionContext.sessionId
                                                 val targetName = step?.targetControlName
                                                 val result = if (!targetName.isNullOrBlank()) {
                                                     controller.resolveTargetForName(targetName)
                                                 } else {
                                                     controller.resolveDynamicTarget()
                                                 }
+                                                if (requestedSession != controller.sessionContext.sessionId || step != controller.currentStep) return@launch
                                                 val targetRegion = result.region ?: step?.targetRegion
                                                 if (targetRegion != null) {
                                                     if (!controller.state.screenAssistanceEnabled) {
@@ -582,7 +587,7 @@ fun AvatarWindow(
                                                     }
                                                 }
                                             } catch (ex: Exception) {
-                                                highlightFeedback = "Highlight unavailable: ${ex.message ?: "Check Blender"}"
+                                                highlightFeedback = "Highlight unavailable: ${ex.message ?: "Check the active window"}"
                                             } finally {
                                                 isHighlightBusy = false
                                             }
@@ -599,9 +604,7 @@ fun AvatarWindow(
                                         isExplanationDismissed = true
                                         coordinator.clearActiveExplanation()
                                     },
-                                    onStartTutorialClick = {
-                                        controller.goToStep(0)
-                                    },
+                                    onStartTutorialClick = onCompanionAction,
                                     conversationState = conversationState,
                                     onFollowUpSubmit = { query ->
                                         coroutineScope.launch {

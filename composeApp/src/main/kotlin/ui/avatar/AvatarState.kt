@@ -1,6 +1,5 @@
 package ui.avatar
 
-import context.BlenderObservationStatus
 import context.VerificationStatus
 import models.HighlightRegion
 import models.TutorStep
@@ -25,16 +24,16 @@ enum class AvatarPresentationState(
     /** Active step instruction guidance. */
     GUIDING(isTransient = false, defaultStatusLabel = "Guiding"),
 
-    /** Pointing directly at an on-screen target in Blender. */
+    /** Pointing directly at an on-screen target in the application. */
     POINTING(isTransient = false, defaultStatusLabel = "Pointing"),
 
     /** Providing expanded explanation, concept summary, or hint. */
     EXPLAINING(isTransient = false, defaultStatusLabel = "Explaining"),
 
-    /** Waiting for the learner to perform the action in Blender. */
+    /** Waiting for the learner to perform the action in the application. */
     WAITING_FOR_USER(isTransient = false, defaultStatusLabel = "Waiting for you"),
 
-    /** Analyzing screenshot or querying Blender live state to verify action. */
+    /** Analyzing screenshot or querying the application live state to verify action. */
     VERIFYING(isTransient = true, defaultStatusLabel = "Verifying..."),
 
     /** Action verified successfully. */
@@ -43,8 +42,8 @@ enum class AvatarPresentationState(
     /** Step was unverified or user asked for help/stuck. Offering recovery guidance. */
     RECOVERY(isTransient = false, defaultStatusLabel = "Let's fix this"),
 
-    /** Blender adapter is disconnected or unavailable. */
-    OFFLINE(isTransient = false, defaultStatusLabel = "Blender Offline"),
+    /** the application adapter is disconnected or unavailable. */
+    OFFLINE(isTransient = false, defaultStatusLabel = "Offline"),
 
     /** Collapsed into mini dock mode. */
     COMPACT(isTransient = false, defaultStatusLabel = "Docked")
@@ -64,7 +63,12 @@ sealed interface AvatarDomainEvent {
     object VerificationStarted : AvatarDomainEvent
     data class VerificationFinished(val status: VerificationStatus) : AvatarDomainEvent
     object StuckReported : AvatarDomainEvent
-    data class BlenderConnectionChanged(val status: BlenderObservationStatus) : AvatarDomainEvent
+    data class TargetConnectionChanged(val available: Boolean) : AvatarDomainEvent
+    companion object {
+        @Deprecated("Use TargetConnectionChanged")
+        fun BlenderConnectionChanged(status: context.BlenderObservationStatus) =
+            TargetConnectionChanged(status == context.BlenderObservationStatus.AVAILABLE)
+    }
     object CollapseToDock : AvatarDomainEvent
     object ExpandFromDock : AvatarDomainEvent
     object TransientTimeout : AvatarDomainEvent
@@ -82,13 +86,15 @@ data class AvatarSessionContract(
     val currentInstruction: String? = null,
     val activeControlName: String? = null,
     val presentationState: AvatarPresentationState = AvatarPresentationState.IDLE,
-    val isBlenderConnected: Boolean = false,
+    @Deprecated("Read isTargetAvailable") val isBlenderConnected: Boolean = false,
     val targetHighlight: HighlightRegion? = null,
     val lastVerificationOutcome: VerificationStatus? = null,
     val isChatVisible: Boolean = false,
     val isBusy: Boolean = false,
     val isReducedMotion: Boolean = false
-)
+) {
+    val isTargetAvailable get() = isBlenderConnected
+}
 
 /**
  * Pure, deterministic state machine for avatar presentation transitions.
@@ -103,10 +109,11 @@ object AvatarStateMachine {
     fun transition(
         currentState: AvatarPresentationState,
         event: AvatarDomainEvent,
-        isBlenderConnected: Boolean = true
+        isBlenderConnected: Boolean = true, // legacy named argument
+        isTargetAvailable: Boolean = isBlenderConnected
     ): AvatarPresentationState {
-        // Blender disconnect immediately overrides state unless already starting or compact
-        if (!isBlenderConnected && event !is AvatarDomainEvent.CollapseToDock) {
+        // the application disconnect immediately overrides state unless already starting or compact
+        if (!isTargetAvailable && event !is AvatarDomainEvent.CollapseToDock) {
             return AvatarPresentationState.OFFLINE
         }
 
@@ -138,8 +145,8 @@ object AvatarStateMachine {
 
             is AvatarDomainEvent.StuckReported -> AvatarPresentationState.RECOVERY
 
-            is AvatarDomainEvent.BlenderConnectionChanged -> {
-                if (event.status == BlenderObservationStatus.AVAILABLE) {
+            is AvatarDomainEvent.TargetConnectionChanged -> {
+                if (event.available) {
                     if (currentState == AvatarPresentationState.OFFLINE) AvatarPresentationState.IDLE
                     else currentState
                 } else {
@@ -150,7 +157,7 @@ object AvatarStateMachine {
             is AvatarDomainEvent.CollapseToDock -> AvatarPresentationState.COMPACT
 
             is AvatarDomainEvent.ExpandFromDock -> {
-                if (!isBlenderConnected) AvatarPresentationState.OFFLINE
+                if (!isTargetAvailable) AvatarPresentationState.OFFLINE
                 else AvatarPresentationState.IDLE
             }
 
@@ -170,7 +177,7 @@ object AvatarStateMachine {
     /**
      * Resolves the authoritative [AvatarPresentationState] directly from current session conditions.
      * Enforces strict event precedence:
-     * 1. Blender disconnected -> OFFLINE
+     * 1. the application disconnected -> OFFLINE
      * 2. Compact dock mode -> COMPACT (while preserving underlying state)
      * 3. Verification actively in flight -> VERIFYING
      * 4. Plan generation or LLM query in flight -> THINKING
@@ -181,7 +188,7 @@ object AvatarStateMachine {
      * 9. Default resting state -> IDLE
      */
     fun resolvePresentationState(
-        isBlenderConnected: Boolean,
+        isBlenderConnected: Boolean = false, // legacy named argument
         isCompact: Boolean = false,
         isVerificationBusy: Boolean = false,
         isThinking: Boolean = false,
@@ -189,10 +196,11 @@ object AvatarStateMachine {
         isVerifiedSuccess: Boolean = false,
         isRecoveryActive: Boolean = false,
         activeStep: TutorStep? = null,
-        hasTarget: Boolean = false
+        hasTarget: Boolean = false,
+        isTargetAvailable: Boolean = isBlenderConnected
     ): AvatarPresentationState {
-        // Precedence 1: Offline if Blender adapter is disconnected
-        if (!isBlenderConnected) {
+        // Precedence 1: Offline if the application adapter is disconnected
+        if (!isTargetAvailable) {
             return AvatarPresentationState.OFFLINE
         }
 

@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.WindowScope
 import context.ExpectedState
 import kotlinx.coroutines.launch
-import models.ApplicationType
 import overlay.OverlayManager
 import pedagogy.DetailPreference
 import pedagogy.PedagogicalOutcome
@@ -54,7 +53,7 @@ import ui.avatar.AvatarView
 
 /**
  * Transparent floating frosted-glass HUD panel designed to overlay directly
- * on top of Blender, matching the AI Visual Tutor design mockup.
+ * on top of the target application, matching the AI Visual Tutor design mockup.
  */
 @Composable
 fun WindowScope.TutorPanel(
@@ -64,16 +63,12 @@ fun WindowScope.TutorPanel(
     onOpenRegionSelector: () -> Unit,
     onCapturePreviousWindow: () -> Unit,
     captureStatus: String?,
-    blenderVerificationBaselineExpected: ExpectedState? = null,
-    isBlenderVerificationBusy: Boolean = false,
-    blenderVerificationFeedback: String? = null,
-    onCaptureBlenderBaseline: (ExpectedState) -> Unit = {},
-    onVerifyBlenderAction: (ExpectedState) -> Unit = {},
-    onAutoVerifyBlenderAction: (ExpectedState) -> Unit = {},
+    isVerificationBusy: Boolean = false,
+    onAutoVerifyAction: (ExpectedState) -> Unit = {},
     onRequestScreenshotHelp: (() -> Unit)? = null,
     isAvatarVisible: Boolean = true,
     onToggleAvatar: () -> Unit = {},
-    isBlenderConnected: Boolean = false,
+    companionContext: ui.avatar.CompanionContext,
     discoveryMessage: String? = null,
     onDetectTarget: () -> Unit = {},
     onResetTarget: () -> Unit = {}
@@ -90,22 +85,19 @@ fun WindowScope.TutorPanel(
     var inputQuery by remember { mutableStateOf("") }
     var showFullChat by remember { mutableStateOf(false) }
 
-    val lastObs = controller.recoveryCoordinator.workflow.lastObservation
-    val isBlenderReallyConnected = isBlenderConnected || (lastObs?.status == context.BlenderObservationStatus.AVAILABLE)
-
     val resolvedAvatarState = remember(
-        isBlenderReallyConnected,
-        isBlenderVerificationBusy,
+        companionContext.available,
+        isVerificationBusy,
         showFullChat,
         state.lastPedagogicalOutcome,
         step,
         state.currentHighlight
     ) {
         AvatarStateMachine.resolvePresentationState(
-            isBlenderConnected = isBlenderReallyConnected,
+            isTargetAvailable = companionContext.available,
             isCompact = false,
-            isVerificationBusy = isBlenderVerificationBusy,
-            isThinking = isBlenderVerificationBusy,
+            isVerificationBusy = isVerificationBusy,
+            isThinking = isVerificationBusy,
             isExplaining = showFullChat,
             isVerifiedSuccess = state.lastPedagogicalOutcome == PedagogicalOutcome.VERIFIED_SUCCESS,
             isRecoveryActive = state.lastPedagogicalOutcome == PedagogicalOutcome.VERIFIED_FAILURE || state.lastPedagogicalOutcome == PedagogicalOutcome.UNCERTAIN,
@@ -181,22 +173,8 @@ fun WindowScope.TutorPanel(
                                 fontSize = 17.sp
                             )
                             Spacer(modifier = Modifier.height(2.dp))
-                            val lastObs = controller.recoveryCoordinator.workflow.lastObservation
-                            val isConnected = lastObs?.status == context.BlenderObservationStatus.AVAILABLE
-                            val statusColor = when {
-                                state.selectedApplication != ApplicationType.BLENDER -> Color(0xFFFBBF24)
-                                isConnected -> Color(0xFF22C55E)
-                                lastObs?.status == context.BlenderObservationStatus.FAILED -> Color(0xFFEF4444)
-                                lastObs?.status == context.BlenderObservationStatus.UNAVAILABLE -> Color(0xFFEF4444)
-                                else -> Color(0xFFFBBF24)
-                            }
-                            val statusText = when {
-                                state.selectedApplication != ApplicationType.BLENDER -> "${state.selectedApplication.displayName} · visual assistance"
-                                isConnected -> "Blender connected (port 47629)"
-                                lastObs?.status == context.BlenderObservationStatus.FAILED -> "Blender error: ${lastObs.diagnostic ?: "check console"}"
-                                lastObs?.status == context.BlenderObservationStatus.UNAVAILABLE -> "Blender not connected (port 47629)"
-                                else -> "Blender adapter (port 47629)"
-                            }
+                            val statusColor = if (companionContext.canPoint) Color(0xFF22C55E) else Color(0xFFFBBF24)
+                            val statusText = companionContext.status
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
@@ -273,14 +251,14 @@ fun WindowScope.TutorPanel(
                 }
                 discoveryMessage?.let { Text(it, color = Color.White, fontSize = 12.sp) }
             }
-            if (!isTutorialActive && state.selectedApplication != ApplicationType.BLENDER) {
+            if (!isTutorialActive && controller.activeModule == null) {
                 Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("${state.selectedApplication.displayName} assistance", color = Color.White, fontSize = 18.sp)
                     Text("Select a region for local text recognition. Automated verification is not available for this target yet.",
                         color = Color(0xFFCBD5E1), fontSize = 13.sp)
                     Text("Select screen region", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onOpenRegionSelector).padding(6.dp))
-                    Text("Return to Blender", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onResetTarget).padding(6.dp))
+                    Text("Return to ${controller.modules.primary.application.displayName}", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onResetTarget).padding(6.dp))
                 }
             } else if (!isTutorialActive) {
                 // ==========================================
@@ -317,17 +295,13 @@ fun WindowScope.TutorPanel(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Goal-Driven 3D Tutoring",
+                                text = "${companionContext.name} tutoring",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = if (isBlenderReallyConnected) {
-                                    "I'm ready to assist! Enter any 3D task or pick a sample goal below to begin interactive step-by-step guidance."
-                                } else {
-                                    "Welcome! Connect Blender with the AI Visual Tutor state adapter to unlock live closed-loop guidance."
-                                },
+                                text = companionContext.greeting,
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.5.sp,
                                 lineHeight = 15.sp
@@ -345,7 +319,7 @@ fun WindowScope.TutorPanel(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "WHAT DO YOU WANT TO BUILD?",
+                            text = "WHAT WOULD YOU LIKE TO DO?",
                             color = Color(0xFFC084FC),
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp
@@ -368,7 +342,7 @@ fun WindowScope.TutorPanel(
                             decorationBox = { innerTextField ->
                                 if (userGoalInput.isEmpty()) {
                                     Text(
-                                        text = "What do you want to build in Blender?",
+                                        text = "What would you like to do in ${companionContext.name}?",
                                         color = Color(0xFF64748B),
                                         fontSize = 13.sp
                                     )
@@ -397,7 +371,7 @@ fun WindowScope.TutorPanel(
                                 .clickable {
                                     val trimmed = userGoalInput.trim()
                                     if (trimmed.isEmpty()) {
-                                        goalValidationError = "Please enter what you want to build before starting."
+                                        goalValidationError = "Enter a goal to start."
                                     } else {
                                         goalValidationError = null
                                         val plan = controller.startUserGoal(trimmed)
@@ -429,12 +403,7 @@ fun WindowScope.TutorPanel(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        val suggestions = listOf(
-                            "Create a UV sphere",
-                            "Make a cube and move it up",
-                            "Delete active object",
-                            "Switch to Edit Mode"
-                        )
+                        val suggestions = controller.activeModule?.suggestions.orEmpty()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -957,7 +926,7 @@ fun WindowScope.TutorPanel(
                             Column {
                                 val isCurrentCompleted = controller.isStepIndexCompleted(state.currentStepIndex)
                                 val bubbleTitle = when (recoveryState) {
-                                    is tutor.ClosedLoopRecoveryState.Verifying -> "Checking Blender state..."
+                                    is tutor.ClosedLoopRecoveryState.Verifying -> "Checking ${companionContext.name} state…"
                                     is tutor.ClosedLoopRecoveryState.VerifiedSuccess -> "Action Verified! ✔"
                                     is tutor.ClosedLoopRecoveryState.RecoveryRecommended -> "Not Verified (Attempt ${recoveryState.attemptNumber} of ${controller.recoveryCoordinator.policy.maxVerifiedFailuresPerStep})"
                                     is tutor.ClosedLoopRecoveryState.RetryLimitReached -> "Retry Limit Reached"
@@ -992,7 +961,7 @@ fun WindowScope.TutorPanel(
                                 }
 
                                 val bubbleText = when (recoveryState) {
-                                    is tutor.ClosedLoopRecoveryState.Verifying -> "Observing live Blender scene telemetry and checking expected state..."
+                                    is tutor.ClosedLoopRecoveryState.Verifying -> "Comparing the current application state with the expected result…"
                                     is tutor.ClosedLoopRecoveryState.VerifiedSuccess -> recoveryState.explanation
                                     is tutor.ClosedLoopRecoveryState.RecoveryRecommended -> {
                                         val diagExp = recoveryState.diagnosticReport?.primaryMismatch?.explanation
@@ -1004,8 +973,8 @@ fun WindowScope.TutorPanel(
                                     }
                                     is tutor.ClosedLoopRecoveryState.RetryLimitReached -> recoveryState.message
                                     is tutor.ClosedLoopRecoveryState.NeedsMoreEvidence -> recoveryState.message
-                                    is tutor.ClosedLoopRecoveryState.AwaitingRetry -> "Perform the action in Blender, then click Verify to check."
-                                    is tutor.ClosedLoopRecoveryState.AwaitingLearnerAction -> "Perform the action in Blender, then click Verify to check."
+                                    is tutor.ClosedLoopRecoveryState.AwaitingRetry -> "Perform the action in ${companionContext.name}, then click Verify to check."
+                                    is tutor.ClosedLoopRecoveryState.AwaitingLearnerAction -> "Perform the action in ${companionContext.name}, then click Verify to check."
                                     is tutor.ClosedLoopRecoveryState.Error -> recoveryState.message + (recoveryState.cause?.message?.let { ": $it" } ?: "")
                                     is tutor.ClosedLoopRecoveryState.Cancelled -> recoveryState.reason
                                     else -> if (isCurrentCompleted) {
@@ -1263,7 +1232,7 @@ fun WindowScope.TutorPanel(
                             ChatbotPanel(
                                 controller = controller,
                                 overlayManager = overlayManager,
-                                onAutoVerifyAction = onAutoVerifyBlenderAction,
+                                onAutoVerifyAction = onAutoVerifyAction,
                                 onCaptureScreen = onCapturePreviousWindow,
                                 onRequestScreenshotHelp = onRequestScreenshotHelp
                             )
@@ -1320,9 +1289,7 @@ fun WindowScope.TutorPanel(
                                     val trimmed = inputQuery.trim()
                                     val lower = trimmed.lowercase()
                                     val isGoal = lower.startsWith("goal:") || lower.startsWith("i want to") ||
-                                        (lower.startsWith("create ") && (lower.contains("sphere") || lower.contains("cube"))) ||
-                                        (lower.startsWith("make ") && (lower.contains("sphere") || lower.contains("cube"))) ||
-                                        lower.contains("move") || lower.contains("delete") || lower.contains("rename")
+                                        controller.activeModule?.isGoalRequest(lower) == true
 
                                     if (isGoal) {
                                         val cleanGoal = trimmed.replace(Regex("""^(goal:|i want to)\s*""", RegexOption.IGNORE_CASE), "").trim()

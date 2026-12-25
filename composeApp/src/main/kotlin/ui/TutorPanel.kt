@@ -73,7 +73,10 @@ fun WindowScope.TutorPanel(
     onRequestScreenshotHelp: (() -> Unit)? = null,
     isAvatarVisible: Boolean = true,
     onToggleAvatar: () -> Unit = {},
-    isBlenderConnected: Boolean = false
+    isBlenderConnected: Boolean = false,
+    discoveryMessage: String? = null,
+    onDetectTarget: () -> Unit = {},
+    onResetTarget: () -> Unit = {}
 ) {
     val coroutineScope = rememberCoroutineScope()
     val state = controller.state
@@ -181,14 +184,14 @@ fun WindowScope.TutorPanel(
                             val lastObs = controller.recoveryCoordinator.workflow.lastObservation
                             val isConnected = lastObs?.status == context.BlenderObservationStatus.AVAILABLE
                             val statusColor = when {
-                                state.selectedApplication != ApplicationType.BLENDER -> Color(0xFF22C55E)
+                                state.selectedApplication != ApplicationType.BLENDER -> Color(0xFFFBBF24)
                                 isConnected -> Color(0xFF22C55E)
                                 lastObs?.status == context.BlenderObservationStatus.FAILED -> Color(0xFFEF4444)
                                 lastObs?.status == context.BlenderObservationStatus.UNAVAILABLE -> Color(0xFFEF4444)
                                 else -> Color(0xFFFBBF24)
                             }
                             val statusText = when {
-                                state.selectedApplication != ApplicationType.BLENDER -> "${state.selectedApplication.displayName} connected"
+                                state.selectedApplication != ApplicationType.BLENDER -> "${state.selectedApplication.displayName} · visual assistance"
                                 isConnected -> "Blender connected (port 47629)"
                                 lastObs?.status == context.BlenderObservationStatus.FAILED -> "Blender error: ${lastObs.diagnostic ?: "check console"}"
                                 lastObs?.status == context.BlenderObservationStatus.UNAVAILABLE -> "Blender not connected (port 47629)"
@@ -263,6 +266,23 @@ fun WindowScope.TutorPanel(
             Spacer(modifier = Modifier.height(10.dp))
 
             if (!isTutorialActive) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Detect active app", color = Color(0xFFC4B5FD), fontSize = 12.sp,
+                        modifier = Modifier.clickable(onClick = onDetectTarget).padding(6.dp))
+                    Text("Local only", color = Color(0xFF94A3B8), fontSize = 12.sp, modifier = Modifier.padding(6.dp))
+                }
+                discoveryMessage?.let { Text(it, color = Color.White, fontSize = 12.sp) }
+            }
+            if (!isTutorialActive && state.selectedApplication != ApplicationType.BLENDER) {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("${state.selectedApplication.displayName} assistance", color = Color.White, fontSize = 18.sp)
+                    Text("Select a region for local text recognition. Automated verification is not available for this target yet.",
+                        color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                    Text("Select screen region", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onOpenRegionSelector).padding(6.dp))
+                    Text("Return to Blender", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onResetTarget).padding(6.dp))
+                }
+            } else if (!isTutorialActive) {
                 // ==========================================
                 // INITIAL EMPTY GOAL-ENTRY HUD STATE
                 // ==========================================

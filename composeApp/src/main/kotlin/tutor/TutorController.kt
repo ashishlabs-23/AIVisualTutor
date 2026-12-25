@@ -79,6 +79,24 @@ class TutorController(
     var activePlan by mutableStateOf<UserGoalPlan?>(null)
         private set
 
+    var discoveredTarget by mutableStateOf<adapter.DiscoveredTarget?>(null)
+        private set
+
+    /** Never redirect a lesson because the user switched focus to another window. */
+    fun bindTarget(target: adapter.DiscoveredTarget): Boolean {
+        if (activePlan != null || currentStep != null) return false
+        if (discoveredTarget == target) return true
+        stopLiveTargetTracking()
+        screenshotHelpCoordinator.resetSync()
+        sessionContext.lastVisualContext?.image?.flush()
+        sessionContext = SessionContext(sessionId = target.binding.sessionId, application = target.application)
+        selectApplication(target.application)
+        discoveredTarget = target
+        lastPositionResult = null
+        setHighlight(null)
+        return true
+    }
+
     internal fun setActivePlanForTesting(plan: UserGoalPlan?) {
         activePlan = plan
         if (plan != null) {
@@ -138,6 +156,7 @@ class TutorController(
         if (trimmed.isBlank()) {
             return null
         }
+        if (state.selectedApplication != ApplicationType.BLENDER) return null
         val liveObs = recoveryCoordinator.workflow.lastObservation
             ?: runBlocking { kotlin.runCatching { recoveryCoordinator.workflow.provider.observe() }.getOrNull() }
         val activeObjectName = liveObs?.selectedObjects?.firstOrNull()
@@ -192,6 +211,7 @@ class TutorController(
         if (trimmed.isBlank()) {
             return null
         }
+        if (state.selectedApplication != ApplicationType.BLENDER) return null
         val liveObs = recoveryCoordinator.workflow.lastObservation
             ?: runBlocking { kotlin.runCatching { recoveryCoordinator.workflow.provider.observe() }.getOrNull() }
         val activeObjectName = liveObs?.selectedObjects?.firstOrNull()
@@ -579,6 +599,7 @@ class TutorController(
         excludeOverlayAction: (suspend () -> Unit)? = null,
         restoreOverlayAction: (suspend () -> Unit)? = null
     ): Boolean {
+        if (state.selectedApplication != ApplicationType.BLENDER) return false
         return screenshotHelpCoordinator.startCapture(excludeOverlayAction, restoreOverlayAction)
     }
 
@@ -620,6 +641,8 @@ class TutorController(
 
     fun selectApplication(application: ApplicationType) {
         if (application == state.selectedApplication) return
+        discoveredTarget = null
+        if (sessionContext.application != application) sessionContext = SessionContext(application = application)
         if (activePlan != null && activePlan?.application != application) {
             activePlan = null
         }
@@ -872,7 +895,7 @@ class TutorController(
             var lastVersion: Long = -1L
             var lastCounter: Long = -1L
             while (isActive) {
-                if (state.screenAssistanceEnabled && !state.isPaused) {
+                if (state.selectedApplication == ApplicationType.BLENDER && state.screenAssistanceEnabled && !state.isPaused) {
                     val ver = blenderAdapter.fetchVersion()
                     if (ver is adapter.AdapterVersionResult.Success) {
                         val changed = ver.info.snapshotVersion != lastVersion || ver.info.eventCounter != lastCounter
@@ -910,7 +933,8 @@ class TutorController(
         appContext: ApplicationContext? = null,
         screenshot: BufferedImage? = null
     ): TargetPositionResult {
-        val step = currentStep ?: return TargetPositionResult(
+        val requestSession = sessionContext.sessionId
+        val step = currentStep?.takeIf { state.selectedApplication == ApplicationType.BLENDER } ?: return TargetPositionResult(
             region = null,
             source = context.TargetLocalizationSource.ABSTAIN,
             confidence = 0.0,
@@ -922,6 +946,7 @@ class TutorController(
             appContext = appContext,
             screenshot = screenshot
         )
+        if (requestSession != sessionContext.sessionId || step != currentStep) return result
         lastPositionResult = result
         if (result.region != null) {
             setHighlight(result.region)

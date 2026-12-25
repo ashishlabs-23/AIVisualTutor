@@ -79,6 +79,24 @@ fun main() {
     }
     application {
     val controller = remember { TutorController() }
+    val registry = remember { adapter.AdapterRegistry.desktop(controller.blenderAdapter) }
+    val foreground = remember { WindowsApplicationContextProvider() }
+    var discoveryMessage by remember { mutableStateOf<String?>(null) }
+    var pendingChoice by remember { mutableStateOf<Pair<ApplicationContext, List<String>>?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var discoveryRevision by remember { mutableStateOf(0L) }
+    fun discover(window: ApplicationContext?, choice: String? = null) {
+        discoveryRevision++
+        pendingChoice = null
+        if (controller.activePlan != null || controller.currentStep != null) return
+        when (val result = registry.discover(window, choice = choice)) {
+            adapter.DiscoveryResult.Unavailable -> discoveryMessage = "No external window found. Try again on Windows."
+            is adapter.DiscoveryResult.Choose -> pendingChoice = checkNotNull(window) to result.candidates
+            is adapter.DiscoveryResult.Found -> if (controller.bindTarget(result.target)) {
+                discoveryMessage = null
+            }
+        }
+    }
     val overlayManager = remember { OverlayManager() }
     val previewScope = rememberCoroutineScope()
     val lifecycleLogger = remember { StderrContextLogger() }
@@ -88,7 +106,7 @@ fun main() {
     val groundingExperimentRunner = remember { GroundingExperimentRunner() }
     val regionCapture = remember { WgcScreenCaptureService(lifecycleLogger) }
     val selectionController = remember { RegionSelectionController(lifecycleLogger) }
-    val acquisition = remember { VisualContextAcquisition(selectionController, WindowsApplicationContextProvider(), regionCapture, contextProcessor, WindowsWindowFocusManager()) }
+    val acquisition = remember { VisualContextAcquisition(selectionController, foreground, regionCapture, contextProcessor, WindowsWindowFocusManager()) }
     val blenderWindowLocator = remember { bridge.WindowsBlenderWindowLocator() }
 
     // Start with the full panel so the first-run UI is immediately visible.
@@ -111,7 +129,9 @@ fun main() {
     var isAvatarVisible by remember { mutableStateOf(true) }
     var isBlenderConnected by remember { mutableStateOf(false) }
 
-    LaunchedEffect(blenderVerificationWorkflow) {
+    LaunchedEffect(blenderVerificationWorkflow, controller.state.selectedApplication) {
+        isBlenderConnected = false
+        if (controller.state.selectedApplication != models.ApplicationType.BLENDER) return@LaunchedEffect
         while (true) {
             val connected = try {
                 val obs = blenderVerificationWorkflow.provider.observe()
@@ -278,6 +298,7 @@ fun main() {
                             windowHandle = it.windowHandle
                         )
                     }
+                    discover(groundingApplicationContext)
                     groundingDesktopRegion = capturedWindow?.bounds
                     val capturedAt = Instant.now()
                     previewPngPath = result.pngPath
@@ -391,8 +412,45 @@ fun main() {
         resizable = false,
         alwaysOnTop = true
     ) {
+        pendingChoice?.let { (window, ids) ->
+            androidx.compose.material.AlertDialog(
+                onDismissRequest = { pendingChoice = null },
+                title = { androidx.compose.material.Text("Choose an adapter") },
+                buttons = {
+                    androidx.compose.foundation.layout.Column {
+                        ids.forEach { id ->
+                            androidx.compose.material.TextButton(onClick = { discover(window, id) }) {
+                                androidx.compose.material.Text(id)
+                            }
+                        }
+                    }
+                }
+            )
+        }
         if (isPanelExpanded) {
             TutorPanel(
+                discoveryMessage = discoveryMessage,
+                onDetectTarget = {
+                    if (!scanning) previewScope.launch {
+                        scanning = true
+                        val revision = ++discoveryRevision
+                        discoveryMessage = "Focus your target window within 3 seconds…"
+                        try {
+                            delay(3000)
+                            val window = foreground.current()
+                            if (revision == discoveryRevision) discover(window)
+                        } finally {
+                            scanning = false
+                            if (controller.currentStep != null) discoveryMessage = null
+                        }
+                    }
+                },
+                onResetTarget = {
+                    discoveryRevision++
+                    registry.forget()
+                    controller.selectApplication(models.ApplicationType.BLENDER)
+                    discoveryMessage = null
+                },
                 controller = controller,
                 overlayManager = overlayManager,
                 onClose = { isPanelExpanded = false },
@@ -587,6 +645,7 @@ fun main() {
                 captureStatus = "Region captured; processing visual context..."
                 val targetDescription = controller.currentTargetDescription
                 groundingApplicationContext = activeSelectionSession?.applicationContext
+                discover(groundingApplicationContext)
                 groundingDesktopRegion = desktopBounds
                 previewExperimentCaseId = "PREVIEW_${activeSelectionSession?.regionId ?: UUID.randomUUID()}"
                 previewScope.launch {

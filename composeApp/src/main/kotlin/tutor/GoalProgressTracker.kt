@@ -158,7 +158,7 @@ class GoalProgressTracker {
     }
 
     /**
-     * Returns true if and only if all mandatory outcomes are fully SATISFIED.
+     * Withdraw completion when a fresh authoritative recheck loses its evidence.
      */
     fun invalidateStep(stepId: String): GoalProgressState {
         val plan = currentPlan ?: return getCurrentState()

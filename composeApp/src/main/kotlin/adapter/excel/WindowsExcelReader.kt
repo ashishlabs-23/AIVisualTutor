@@ -118,7 +118,9 @@ class WindowsExcelReader(
                 §sheet = [string]§ws.Name
                 §code = [string]§ws.CodeName
                 §cell = §ws.Range('B1')
-                §formula = [string]§cell.Formula
+                # Range.Formula alone may expose a text constant that looks like a formula.
+                §hasFormula = ([bool]§cell.HasFormula)
+                §formula = if (§hasFormula) { [string]§cell.Formula } else { '#NO_FORMULA' }
                 §address = ''
                 §selection = §excel.Selection
                 if (§null -ne §selection) {
@@ -168,7 +170,8 @@ class WindowsExcelReader(
                 if (§owner -ne [uint32]@PID@ -or [long]§againWin.Hwnd -ne [long]@HWND@ -or
                     [string]§againWb.FullName -cne §book -or [string]§againWs.Name -cne §sheet -or
                     [string]§againWs.CodeName -cne §code -or §afterAddress -cne §address -or
-                    [string]§cell.Formula -cne §formula) { exit 1 }
+                    [bool]§cell.HasFormula -ne §hasFormula -or
+                    (§hasFormula -and [string]§cell.Formula -cne §formula)) { exit 1 }
                 # Geometry must also survive movement/scroll/zoom and focus changes during the read.
                 if ([string]§geometry[0] -ne '') {
                     if ([ExcelA4Native]::GetForegroundWindow() -ne §expectedHwnd -or

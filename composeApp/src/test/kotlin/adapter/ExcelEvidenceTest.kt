@@ -158,6 +158,8 @@ class ExcelEvidenceTest {
             assertEquals(250L, budget)
             assertTrue(script.contains("GetActiveObject('Excel.Application')"))
             assertTrue(script.contains("GetWindowThreadProcessId"))
+            assertTrue(script.contains(".HasFormula"))
+            assertTrue(script.contains("#NO_FORMULA"))
             assertTrue(script.contains("[long]1001"))
             assertTrue(script.contains("[uint32]42"))
             assertFalse(script.contains("@PID@"))

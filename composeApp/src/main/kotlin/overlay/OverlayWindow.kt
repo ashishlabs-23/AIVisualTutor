@@ -27,11 +27,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
-import bridge.BlenderWindowInfo
-import bridge.BlenderWindowLocator
-import bridge.BlenderWindowResult
-import bridge.WindowsBlenderWindowLocator
-import models.ApplicationType
 import models.HighlightRegion
 import models.TutorState
 import ui.Arrow
@@ -43,8 +38,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 /**
  * Calculates the bounding rectangle spanning all connected monitors (virtual screen).
@@ -64,19 +57,14 @@ internal fun getVirtualScreenBounds(): Rectangle {
 
 /**
  * A full-screen, transparent, undecorated, always-on-top window used to
- * draw the highlight rectangle and arrow/callout over Blender.
+ * draw guidance over the current target.
  *
- * Critical fixes for Windows DirectComposition and Blender Awareness:
  * 1. Skiko on Windows uses DirectComposition DirectX swapchains when transparent=true.
  *    Forcing legacy WS_EX_LAYERED (0x80000) causes Windows DWM to invalidate DirectComposition
  *    and fallback to an uninitialized CPU bitmap, painting the entire screen solid black!
  *    We therefore ONLY apply WS_EX_TRANSPARENT (0x20) so clicks fall through while keeping
  *    the DirectX swapchain 100% transparent.
- * 2. Active Blender window awareness: We periodically check if Blender is running, minimized,
- *    or in the background using [BlenderWindowLocator]. If Blender is in the background or not
- *    running, we display an informative HUD chip rather than rendering guidance over unrelated apps.
- * 3. Window coordinate translation: If Blender is found, the target region is offset by Blender's
- *    actual desktop position so highlights land precisely on Blender's controls.
+ * Window-specific tracking is supplied by the active module.
  */
 @Composable
 fun OverlayWindow(
@@ -84,7 +72,7 @@ fun OverlayWindow(
     activeHighlightRegion: HighlightRegion? = null,
     stepTitle: String? = null,
     stepInstruction: String? = null,
-    blenderWindowLocator: BlenderWindowLocator? = null,
+    target: OverlayTarget? = null,
     visible: Boolean = true,
     overlayManager: OverlayManager? = null,
     onCloseRequest: () -> Unit
@@ -98,48 +86,31 @@ fun OverlayWindow(
         size = windowSize
     )
 
-    val locator = remember { blenderWindowLocator ?: WindowsBlenderWindowLocator() }
-    var blenderWindowResult by remember { mutableStateOf<BlenderWindowResult?>(null) }
-    val coroutineScope = rememberCoroutineScope()
-
-    val isBlenderNotRunning = tutorState.selectedApplication == ApplicationType.BLENDER &&
-        blenderWindowResult is BlenderWindowResult.NotRunning
+    var snapshot by remember(target, visible) {
+        mutableStateOf<OverlaySnapshot?>(if (target == null) null else OverlaySnapshot.Checking)
+    }
+    val coroutineScope = androidx.compose.runtime.key(target, visible) { rememberCoroutineScope() }
 
     val fullscreenPosition = WindowPosition(x = screenBounds.x.dp, y = screenBounds.y.dp)
     // Reduce height by 1px so Windows DWM never treats this borderless window as an exclusive fullscreen target (Direct Flip), guaranteeing desktop alpha composition.
     val fullscreenSize = DpSize(screenBounds.width.dp, (screenBounds.height - 1).coerceAtLeast(100).dp)
 
-    val bannerWidth = 640.dp
-    val bannerHeight = 72.dp
-    val bannerPosition = WindowPosition(
-        x = (screenBounds.x + (screenBounds.width - 640) / 2).coerceAtLeast(0).dp,
-        y = (screenBounds.y + 24).dp
-    )
-
-    val hasActiveHighlight = activeHighlightRegion != null ||
-        tutorState.currentHighlight != null ||
-        tutorState.adaptiveInstruction?.targetRegion != null
-
-    LaunchedEffect(isBlenderNotRunning, hasActiveHighlight) {
-        // ALWAYS keep fullscreen if we have an active highlight to draw!
-        if (isBlenderNotRunning && !hasActiveHighlight) {
-            windowState.position = bannerPosition
-            windowState.size = DpSize(bannerWidth, bannerHeight)
-        } else {
-            windowState.position = fullscreenPosition
-            windowState.size = fullscreenSize
-        }
+    LaunchedEffect(fullscreenPosition, fullscreenSize) {
+        windowState.position = fullscreenPosition
+        windowState.size = fullscreenSize
     }
 
-    // Periodically track Blender window status while overlay is visible
-    LaunchedEffect(visible, tutorState.selectedApplication) {
-        if (!visible) return@LaunchedEffect
-        if (tutorState.selectedApplication == ApplicationType.BLENDER) {
-            while (true) {
-                val res = withContext(Dispatchers.IO) { locator.locateBlenderWindow() }
-                blenderWindowResult = res
-                delay(1200)
+    LaunchedEffect(target, visible) {
+        if (!visible || target == null) return@LaunchedEffect
+        while (true) {
+            snapshot = try {
+                withContext(Dispatchers.IO) { target.locate() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                OverlaySnapshot.Unavailable
             }
+            delay(500)
         }
     }
 
@@ -174,15 +145,12 @@ fun OverlayWindow(
             activeHighlightRegion = activeHighlightRegion,
             stepTitle = stepTitle,
             stepInstruction = stepInstruction,
-            blenderWindowResult = blenderWindowResult,
-            onBringBlenderToFront = {
-                val found = blenderWindowResult as? BlenderWindowResult.Found
-                val minimized = blenderWindowResult as? BlenderWindowResult.Minimized
-                val hwnd = found?.window?.hwnd ?: minimized?.window?.hwnd
-                if (hwnd != null) {
-                    coroutineScope.launch(Dispatchers.IO) {
-                        locator.bringBlenderToForeground(hwnd)
-                    }
+            snapshot = snapshot,
+            onActivate = { id ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    try { target?.activate(id) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Next poll updates the banner. */ }
                 }
             },
             onCloseRequest = onCloseRequest,
@@ -202,8 +170,8 @@ fun OverlayWindowContent(
     activeHighlightRegion: HighlightRegion? = null,
     stepTitle: String? = null,
     stepInstruction: String? = null,
-    blenderWindowResult: BlenderWindowResult? = null,
-    onBringBlenderToFront: (() -> Unit)? = null,
+    snapshot: OverlaySnapshot? = null,
+    onActivate: ((String) -> Unit)? = null,
     onCloseRequest: () -> Unit = {},
     screenOffsetX: Float = 0f,
     screenOffsetY: Float = 0f,
@@ -214,198 +182,43 @@ fun OverlayWindowContent(
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
-        val isBlenderTarget = tutorState.selectedApplication == ApplicationType.BLENDER
-        var blenderInfo: BlenderWindowInfo? = null
-        var isBlenderRunning = true
-        var isBlenderForeground = true
-        var isBlenderMinimized = false
-
-        if (isBlenderTarget && blenderWindowResult != null) {
-            when (blenderWindowResult) {
-                is BlenderWindowResult.NotRunning -> {
-                    isBlenderRunning = false
-                }
-                is BlenderWindowResult.Minimized -> {
-                    blenderInfo = blenderWindowResult.window
-                    isBlenderMinimized = true
-                    isBlenderForeground = false
-                }
-                is BlenderWindowResult.Found -> {
-                    blenderInfo = blenderWindowResult.window
-                    isBlenderForeground = blenderWindowResult.window.isForeground
-                }
-                is BlenderWindowResult.Error -> {
-                    // Fall back to general display if window query hit error
-                }
-            }
-        }
-
-        // =====================================================================
-        // STEP GUIDANCE & GLOW HIGHLIGHT TARGET RESOLUTION
-        // =====================================================================
         val rawRegion = activeHighlightRegion
-            ?: tutorState.currentHighlight
-            ?: tutorState.adaptiveInstruction?.targetRegion
 
-        // =====================================================================
-        // APPLICATION AWARENESS HUD BANNERS
-        // =====================================================================
-        if (isBlenderTarget && !isBlenderRunning) {
-            // Case 1: Blender window locator did not find a running Blender process
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp)
-                    .background(Color(0xE61E1414), RoundedCornerShape(12.dp))
-                    .border(1.5.dp, Color(0xFFF87171), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "⚠️ Blender Window Not Detected",
-                        color = Color(0xFFF87171),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                    Text(
-                        text = if (rawRegion != null) "• Step guidance is projected at standard desktop coordinates" else "• Launch Blender to display visual step guidance over your 3D workspace",
-                        color = Color(0xFFFCA5A5),
-                        fontSize = 11.sp
-                    )
-                }
+        val name = tutorState.selectedApplication.displayName
+        val status = when (snapshot) {
+            OverlaySnapshot.Checking -> "Checking the $name window…"
+            OverlaySnapshot.Missing -> "Open $name to resume guidance."
+            OverlaySnapshot.Unavailable -> "Cannot verify the selected $name window."
+            is OverlaySnapshot.Window -> when (snapshot.visibility) {
+                WindowVisibility.MINIMIZED -> "Restore $name to resume guidance."
+                WindowVisibility.BACKGROUND -> "Switch to $name to resume guidance."
+                WindowVisibility.FOREGROUND -> null
             }
-            if (rawRegion == null) {
-                return@Box
-            }
-        } else if (isBlenderTarget && isBlenderMinimized) {
-            // Case 2: Blender is running but minimized
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp)
-                    .background(Color(0xE6261F13), RoundedCornerShape(12.dp))
-                    .border(1.5.dp, Color(0xFFFBBF24), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "⏸️ Blender is Minimized",
-                        color = Color(0xFFFBBF24),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                    Text(
-                        text = "• Restore Blender window to illuminate step guidance",
-                        color = Color(0xFFFDE68A),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(end = 10.dp)
-                    )
-                    if (onBringBlenderToFront != null) {
-                        Text(
-                            text = "Restore Blender",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable(onClick = onBringBlenderToFront)
-                                .background(Color(0x3338BDF8), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-            if (rawRegion == null) {
-                return@Box
-            }
-        } else if (isBlenderTarget && blenderInfo != null && !isBlenderForeground) {
-            // Case 3: Blender is in the background (user is in Chrome, VS Code, etc.)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp)
-                    .background(Color(0xE60F172A), RoundedCornerShape(12.dp))
-                    .border(1.5.dp, Color(0xFF60A5FA), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "ℹ️ Blender in Background",
-                        color = Color(0xFF93C5FD),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                    Text(
-                        text = "• Switch to Blender to view active step guidance",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(end = 10.dp)
-                    )
-                    if (onBringBlenderToFront != null) {
-                        Text(
-                            text = "Bring Blender to Front",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable(onClick = onBringBlenderToFront)
-                                .background(Color(0x3338BDF8), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
+            null -> null
         }
-
-        // =====================================================================
-        // STEP GUIDANCE & GLOW HIGHLIGHT RENDERING
-        // =====================================================================
-        if (tutorState.screenAssistanceEnabled && !tutorState.isPaused && rawRegion != null) {
-            // Offset the region by Blender's actual client area origin on the desktop.
-            // ClientToScreen accounts for title bar height, window borders, DPI scaling, and multi-monitor layout.
-            val clientOrigin = blenderInfo?.clientOrigin
-            val effectiveOffsetX = clientOrigin?.x?.toFloat()
-                ?: if (blenderInfo?.isMaximized == true) 0f else (blenderInfo?.bounds?.x?.toFloat() ?: 0f)
-            val effectiveOffsetY = clientOrigin?.y?.toFloat()
-                ?: if (blenderInfo?.isMaximized == true) 31f else (blenderInfo?.bounds?.y?.toFloat() ?: 0f)
-
-            val positionedRegion = if (!rawRegion.isScreenCoordinates && blenderInfo != null) {
-                HighlightRegion(
-                    x = effectiveOffsetX + rawRegion.x,
-                    y = effectiveOffsetY + rawRegion.y,
-                    width = rawRegion.width,
-                    height = rawRegion.height,
-                    isScreenCoordinates = true,
-                    directionalIndicator = rawRegion.directionalIndicator
-                )
-            } else {
-                rawRegion
+        val adjustedRegion = overlayRegion(rawRegion, snapshot, screenOffsetX, screenOffsetY)
+        if (status != null) {
+            Row(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
+                    .background(Color(0xE60F172A), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFFFBBF24), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(status, color = Color(0xFFFDE68A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (snapshot is OverlaySnapshot.Window && onActivate != null) {
+                    Text("Bring to front", color = Color(0xFF38BDF8), fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 10.dp).clickable { onActivate(snapshot.id) })
+                }
             }
-
-            // Adjust by virtual monitor origin
-            val adjustedRegion = if (screenOffsetX != 0f || screenOffsetY != 0f) {
-                positionedRegion.copy(
-                    x = positionedRegion.x - screenOffsetX,
-                    y = positionedRegion.y - screenOffsetY
-                )
-            } else {
-                positionedRegion
-            }
-
-            val steps = tutor.MockTutorData.stepsFor(tutorState.selectedApplication)
-            val currentStep = steps.getOrNull(tutorState.currentStepIndex)
+        } else if (tutorState.screenAssistanceEnabled && !tutorState.isPaused && adjustedRegion != null) {
             val calloutTitle = stepTitle
                 ?: tutorState.adaptiveInstruction?.targetControlName
-                ?: currentStep?.targetControlName
-                ?: currentStep?.title
                 ?: "Step ${tutorState.currentStepIndex + 1}"
             val calloutInstruction = stepInstruction
                 ?: tutorState.adaptiveInstruction?.instructionText
-                ?: currentStep?.instruction
 
-            val calloutColor = Color(0xFFFBBF24) // Luminous Amber-Gold for maximum contrast on dark Blender theme
+            val calloutColor = Color(0xFFFBBF24) // Luminous Amber-Gold for maximum contrast on dark backgrounds
             val isTetherActive = overlayManager?.avatarEmitterScreenPoint != null && overlayManager?.isAvatarPointingActive == true
 
             Highlight(
@@ -424,7 +237,7 @@ fun OverlayWindowContent(
 
             val isAvatarCompanionPresent = overlayManager?.avatarEmitterScreenPoint != null
             // When tethered guidance is active or the avatar companion window is present with its
-            // instruction bubble, avoid rendering a duplicate callout card over the Blender UI.
+            // instruction bubble, avoid rendering a duplicate callout card over the target UI.
             // Only render fallback Arrow when the companion is absent or inactive.
             if (!isTetherActive && !isAvatarCompanionPresent) {
                 Arrow(

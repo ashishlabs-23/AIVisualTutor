@@ -2,6 +2,7 @@ package overlay
 
 import adapter.TutorialModules
 import adapter.blender.BlenderModule
+import adapter.blender.BlenderTargetProjectionStrategy
 
 import adapter.AdapterHealthStatus
 import adapter.AdapterSnapshotResult
@@ -67,7 +68,7 @@ class Phase9LiveVisualAcceptanceTest {
 
             val robot = Robot()
             val adapter = BlenderApplicationAdapter(port = port, timeoutMillis = 1500)
-            val service = DynamicTargetPositioningService(blenderAdapter = adapter)
+            val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(adapter))
             val controller = TutorController(
                 modules = TutorialModules(BlenderModule(adapter)),
                 targetPositioningService = service
@@ -95,7 +96,7 @@ class Phase9LiveVisualAcceptanceTest {
             // ------------------------------------------------------------
             println("--- [TEST A: INITIAL HIGHLIGHT] ---")
             val initialRes = service.resolveTarget(moveStep)
-            assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, initialRes.source)
+            assertEquals(TargetLocalizationSource.TARGET_PROJECTION, initialRes.source)
             assertTrue(initialRes.isSemanticallyVerified)
             assertNotNull(initialRes.region)
 

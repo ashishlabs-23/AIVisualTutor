@@ -95,7 +95,7 @@ fun main() {
             }
         }
     }
-    val overlayManager = remember { OverlayManager() }
+    val overlayManager = remember(controller.sessionContext.sessionId) { OverlayManager() }
     val previewScope = rememberCoroutineScope()
     val lifecycleLogger = remember { StderrContextLogger() }
     val globalCaptureHotkey = remember { GlobalCaptureHotkey(logger = lifecycleLogger) }
@@ -104,7 +104,6 @@ fun main() {
     val regionCapture = remember { WgcScreenCaptureService(lifecycleLogger) }
     val selectionController = remember { RegionSelectionController(lifecycleLogger) }
     val acquisition = remember { VisualContextAcquisition(selectionController, foreground, regionCapture, contextProcessor, WindowsWindowFocusManager()) }
-    val blenderWindowLocator = remember { bridge.WindowsBlenderWindowLocator() }
 
     // Start with the full panel so the first-run UI is immediately visible.
     var isPanelExpanded by remember { mutableStateOf(true) }
@@ -545,11 +544,9 @@ fun main() {
     }
 
     if (overlayManager.isOverlayVisible) {
+        val overlayTarget = remember(module, sessionId) { module?.overlayTarget(controller.discoveredTarget?.binding) }
         val currentStep = controller.stepsForCurrentApp().getOrNull(controller.state.currentStepIndex)
-        val resolvedRegion = controller.state.currentHighlight
-            ?: overlayManager.activeHighlightRegion
-            ?: controller.state.adaptiveInstruction?.targetRegion
-            ?: currentStep?.targetRegion
+        val resolvedRegion = controller.displayRegion(overlayManager.activeHighlightRegion)
         val resolvedTitle = controller.state.adaptiveInstruction?.targetControlName
             ?: currentStep?.targetControlName
             ?: currentStep?.title
@@ -563,7 +560,7 @@ fun main() {
             activeHighlightRegion = resolvedRegion,
             stepTitle = resolvedTitle,
             stepInstruction = resolvedInstruction,
-            blenderWindowLocator = blenderWindowLocator,
+            target = overlayTarget,
             visible = isTutorWindowsVisible,
             overlayManager = overlayManager,
             onCloseRequest = { overlayManager.hideOverlay() }

@@ -2,6 +2,7 @@ package overlay
 
 import adapter.TutorialModules
 import adapter.blender.BlenderModule
+import adapter.blender.BlenderTargetProjectionStrategy
 
 import adapter.AdapterVersionInfo
 import adapter.AdapterVersionResult
@@ -36,7 +37,7 @@ class Live3DObjectHighlightingPipelineTest {
 
     @Test
     fun testIdentifyTargetObjectFromExpectedStateAndControlName() {
-        val service = DynamicTargetPositioningService()
+        val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(BlenderApplicationAdapter()))
 
         // 1. Target from expectedState.targetName
         val step1 = TutorStep(
@@ -131,7 +132,7 @@ class Live3DObjectHighlightingPipelineTest {
             }
         }
 
-        val service = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
+        val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(mockAdapter))
 
         val moveStep = TutorStep(
             id = 4,
@@ -150,7 +151,7 @@ class Live3DObjectHighlightingPipelineTest {
         )
 
         val result = service.resolveTarget(moveStep)
-        assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, result.source)
+        assertEquals(TargetLocalizationSource.TARGET_PROJECTION, result.source)
         assertTrue(result.isSemanticallyVerified)
         assertEquals("Cube", result.candidateName)
         assertNotNull(result.region)
@@ -213,7 +214,7 @@ class Live3DObjectHighlightingPipelineTest {
             }
         }
 
-        val service = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
+        val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(mockAdapter))
         val step = TutorStep(
             id = 4,
             title = "Move Cube Up",
@@ -225,7 +226,7 @@ class Live3DObjectHighlightingPipelineTest {
         )
 
         val result = service.resolveTarget(step)
-        assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, result.source)
+        assertEquals(TargetLocalizationSource.TARGET_PROJECTION, result.source)
         assertNull(result.region) // Stale highlight suppressed!
         assertFalse(result.isSemanticallyVerified)
         assertTrue(result.diagnostic?.contains("outside") == true)
@@ -239,7 +240,7 @@ class Live3DObjectHighlightingPipelineTest {
             }
         }
 
-        val service = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
+        val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(mockAdapter))
         val step = TutorStep(
             id = 4,
             title = "Move Cube Up",
@@ -251,7 +252,7 @@ class Live3DObjectHighlightingPipelineTest {
         )
 
         val result = service.resolveTarget(step)
-        assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, result.source)
+        assertEquals(TargetLocalizationSource.TARGET_PROJECTION, result.source)
         assertNull(result.region)
         assertTrue(result.diagnostic?.contains("not found") == true)
     }
@@ -342,7 +343,7 @@ class Live3DObjectHighlightingPipelineTest {
 
         val controller = TutorController(
             modules = TutorialModules(BlenderModule(mockAdapter)),
-            targetPositioningService = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
+            targetPositioningService = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(mockAdapter))
         )
 
         controller.startUserGoal("make cube and move up")
@@ -377,7 +378,7 @@ class Live3DObjectHighlightingPipelineTest {
             }
         }
 
-        val service = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
+        val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(mockAdapter))
         val step = TutorStep(
             id = 4,
             title = "Move Cube Up",
@@ -389,7 +390,7 @@ class Live3DObjectHighlightingPipelineTest {
         )
 
         val result = service.resolveTarget(step)
-        assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, result.source)
+        assertEquals(TargetLocalizationSource.TARGET_PROJECTION, result.source)
         assertNull(result.region, "Highlight region must be null when viewports are ambiguous")
         assertFalse(result.isSemanticallyVerified)
         assertTrue(result.diagnostic?.contains("Multiple 3D viewports detected") == true)
@@ -411,7 +412,7 @@ class Live3DObjectHighlightingPipelineTest {
             }
         }
 
-        val service = DynamicTargetPositioningService(blenderAdapter = mockAdapter)
+        val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(mockAdapter))
         val step = TutorStep(
             id = 4,
             title = "Move Cube Up",
@@ -423,7 +424,7 @@ class Live3DObjectHighlightingPipelineTest {
         )
 
         val result = service.resolveTarget(step)
-        assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, result.source)
+        assertEquals(TargetLocalizationSource.TARGET_PROJECTION, result.source)
         assertNotNull(result.region)
         assertEquals(0.50, result.confidence)
         assertTrue(result.diagnostic?.contains("POTENTIALLY_OCCLUDED") == true)

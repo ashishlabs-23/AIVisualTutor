@@ -125,9 +125,7 @@ fun AvatarWindow(
     }
 
     // Determine target presence for pointing
-    val activeTargetRegion = overlayManager.activeHighlightRegion
-        ?: state.currentHighlight
-        ?: step?.targetRegion
+    val activeTargetRegion = controller.displayRegion(overlayManager.activeHighlightRegion)
 
     val hasTarget = activeTargetRegion != null &&
         activeTargetRegion.width > 0f &&
@@ -315,7 +313,7 @@ fun AvatarWindow(
 
     val effectivePointingActive = isPointingActive && visible
 
-    LaunchedEffect(emitterScreenPoint, effectivePointingActive, presentationState, visible) {
+    LaunchedEffect(overlayManager, emitterScreenPoint, effectivePointingActive, presentationState, visible) {
         overlayManager.updateAvatarGuidance(
             emitterPoint = if (visible) emitterScreenPoint else null,
             isPointing = effectivePointingActive,
@@ -553,7 +551,7 @@ fun AvatarWindow(
                                                     controller.resolveDynamicTarget()
                                                 }
                                                 if (requestedSession != controller.sessionContext.sessionId || step != controller.currentStep) return@launch
-                                                val targetRegion = result.region ?: step?.targetRegion
+                                                val targetRegion = result.region
                                                 if (targetRegion != null) {
                                                     if (!controller.state.screenAssistanceEnabled) {
                                                         controller.toggleScreenAssistance()
@@ -569,22 +567,8 @@ fun AvatarWindow(
                                                     flightTargetPosition = dock.position
                                                     highlightFeedback = "✓ Target highlighted on screen"
                                                 } else {
-                                                    highlightFeedback = "Notice: Target location approximate"
-                                                    val fallbackRegion = step?.targetRegion
-                                                    if (fallbackRegion != null) {
-                                                        if (!controller.state.screenAssistanceEnabled) {
-                                                            controller.toggleScreenAssistance()
-                                                        }
-                                                        controller.setHighlight(fallbackRegion)
-                                                        overlayManager.showOverlay(fallbackRegion)
-                                                        val dock = TargetDockPositionCalculator.calculateDockPosition(
-                                                            target = fallbackRegion.toScreenRect(),
-                                                            screenSize = ScreenPoint(screenWidth, screenHeight),
-                                                            windowSize = ScreenPoint(windowState.size.width.value, windowState.size.height.value),
-                                                            avoidHeaderObstruction = true
-                                                        )
-                                                        flightTargetPosition = dock.position
-                                                    }
+                                                    overlayManager.clearActiveRegion()
+                                                    highlightFeedback = "Target not located. Check the active window."
                                                 }
                                             } catch (ex: Exception) {
                                                 highlightFeedback = "Highlight unavailable: ${ex.message ?: "Check the active window"}"

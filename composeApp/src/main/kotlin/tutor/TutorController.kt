@@ -625,6 +625,7 @@ class TutorController(
 
     private fun resetTargetState() {
         stopLiveTargetTracking()
+        suppressedStep = null
         conversationCoordinator.clearHistory()
         screenshotHelpCoordinator.resetSync()
         sessionContext.lastVisualContext?.image?.flush()
@@ -780,6 +781,7 @@ class TutorController(
         if (clamped == state.currentStepIndex) return
 
         val fromIndex = state.currentStepIndex
+        suppressedStep = null
 
         val plan = activePlan
         if (plan != null && clamped > fromIndex) {
@@ -909,13 +911,29 @@ class TutorController(
         liveTrackingJob = null
     }
 
+    private var suppressedStep by mutableStateOf<TutorStep?>(null)
+
+    /** A projection miss must not resurrect an old overlay or a static recipe rectangle. */
+    fun displayRegion(overrideRegion: HighlightRegion? = null): HighlightRegion? {
+        val step = currentStep
+        if (step != null && step == suppressedStep) return null
+        return state.currentHighlight ?: overrideRegion ?: state.adaptiveInstruction?.targetRegion ?: step?.targetRegion
+    }
+
+    private fun applyPosition(result: TargetPositionResult) {
+        lastPositionResult = result
+        suppressedStep = if (result.source == context.TargetLocalizationSource.TARGET_PROJECTION &&
+            result.region == null) currentStep else null
+        setHighlight(result.region)
+    }
+
     fun setHighlight(region: HighlightRegion?) {
         state = state.copy(currentHighlight = region)
         mutableEvents.tryEmit(TutorEvent.RegionHighlighted(region))
     }
 
     /**
-     * Resolves the target highlight dynamically using layered 3D projection -> UIA -> OCR -> Visual Grounding -> Validation
+     * Resolves the target highlight dynamically using module projection -> UIA -> OCR -> Visual Grounding -> Validation
      * against the target application window, updating the active overlay highlight in real-time.
      */
     suspend fun resolveDynamicTarget(
@@ -937,12 +955,7 @@ class TutorController(
             screenshot = screenshot
         )
         if (requestSession != sessionContext.sessionId || step != currentStep) return abstain("Target changed")
-        lastPositionResult = result
-        if (result.region != null) {
-            setHighlight(result.region)
-        } else {
-            setHighlight(null)
-        }
+        applyPosition(result)
         return result
     }
 
@@ -983,9 +996,7 @@ class TutorController(
             screenshot = screenshot
         )
         if (requestSession != sessionContext.sessionId || requestStep != currentStep) return abstain("Target changed")
-        if (result.region != null) {
-            setHighlight(result.region)
-        }
+        applyPosition(result)
         return result
     }
 }

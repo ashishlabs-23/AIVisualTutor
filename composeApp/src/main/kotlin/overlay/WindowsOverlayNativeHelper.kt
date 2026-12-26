@@ -34,11 +34,11 @@ internal interface WindowsOverlayUser32 : Library {
  *
  * Applying [WS_EX_TRANSPARENT] (0x00000020) causes Windows DWM and DefWindowProc to return
  * HTTRANSPARENT during WM_NCHITTEST hit-testing. This routes all mouse input (clicks, drags,
- * scrolls, hover) directly through to the application beneath (Blender) while keeping the
+ * scrolls, hover) directly through to the application beneath while keeping the
  * visual graphics (glowing borders, reticles, labels) fully rendered and visible.
  *
  * Also applies [WS_EX_NOACTIVATE] (0x08000000) so that pointer interactions never steal foreground
- * focus from Blender.
+ * focus from the target window.
  */
 object WindowsOverlayNativeHelper {
     const val GWL_EXSTYLE = -20

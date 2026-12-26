@@ -102,7 +102,7 @@ fun WindowScope.TutorPanel(
             isVerifiedSuccess = state.lastPedagogicalOutcome == PedagogicalOutcome.VERIFIED_SUCCESS,
             isRecoveryActive = state.lastPedagogicalOutcome == PedagogicalOutcome.VERIFIED_FAILURE || state.lastPedagogicalOutcome == PedagogicalOutcome.UNCERTAIN,
             activeStep = step,
-            hasTarget = state.currentHighlight != null || step?.targetRegion != null
+            hasTarget = controller.displayRegion() != null
         )
     }
 
@@ -1062,9 +1062,7 @@ fun WindowScope.TutorPanel(
                                 .clickable {
                                     coroutineScope.launch {
                                         controller.requestHint()
-                                        val targetRegion = controller.state.currentHighlight
-                                            ?: activeStep.targetRegion
-                                            ?: controller.state.adaptiveInstruction?.targetRegion
+                                        val targetRegion = controller.displayRegion()
                                         if (targetRegion != null && controller.state.currentHighlight == null) {
                                             controller.setHighlight(targetRegion)
                                         }
@@ -1141,9 +1139,7 @@ fun WindowScope.TutorPanel(
                                         if (!controller.state.screenAssistanceEnabled) {
                                             controller.toggleScreenAssistance()
                                         }
-                                        val targetRegion = controller.state.currentHighlight
-                                            ?: activeStep.targetRegion
-                                            ?: controller.state.adaptiveInstruction?.targetRegion
+                                        val targetRegion = controller.displayRegion()
                                         if (targetRegion != null && controller.state.currentHighlight == null) {
                                             controller.setHighlight(targetRegion)
                                         }

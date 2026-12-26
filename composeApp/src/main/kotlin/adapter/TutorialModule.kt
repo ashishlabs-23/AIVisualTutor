@@ -12,6 +12,7 @@ interface TutorialModule {
     val application: ApplicationType
     val adapter: ApplicationAdapter
     val positioning: DynamicTargetPositioningService
+    fun overlayTarget(binding: BoundSession?): overlay.OverlayTarget? = null
     val supportsCapture: Boolean get() = false
     val suggestions: List<String> get() = emptyList()
     fun isGoalRequest(lower: String): Boolean = false

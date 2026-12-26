@@ -1,5 +1,6 @@
 package adapter.blender
 
+import adapter.BoundSession
 import adapter.AdapterVersionResult
 import adapter.BlenderApplicationAdapter
 import adapter.TargetRevision
@@ -19,8 +20,9 @@ class BlenderModule(override val adapter: BlenderApplicationAdapter = BlenderApp
     override suspend fun verify(expected: context.ExpectedState): context.VerificationResult =
         verification.autoVerifyAction(verification.captureBaseline(expected))
 
+    override fun overlayTarget(binding: BoundSession?) = BlenderOverlayTarget(binding?.windowId)
     override val supportsCapture = true
-    override val positioning = DynamicTargetPositioningService(blenderAdapter = adapter)
+    override val positioning = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(adapter))
     override val suggestions = listOf("Create a UV sphere", "Make a cube and move it up", "Delete the active object", "Switch to Edit Mode")
 
     override fun isGoalRequest(lower: String) =

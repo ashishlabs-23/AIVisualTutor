@@ -829,15 +829,8 @@ class StateVerifier {
                         else -> true
                     }
                 } else {
-                    val oldName = expected.expectedPropertyValue
-                    if (!oldName.isNullOrBlank()) {
-                        val beforeHadOld = beforeObjects.any { objectMatchesName(it, oldName) }
-                        val afterHasOld = afterObjects.any { objectMatchesName(it, oldName) }
-                        beforeHadOld && !afterHasOld
-                    } else {
-                        val beforeMatches = beforeObjects.filter { it.type.equals(target.type, ignoreCase = true) }
-                        beforeMatches.size == 1 && !beforeMatches[0].name.equals(target.name, ignoreCase = true)
-                    }
+                    // Without a stable identity, deletion plus creation looks exactly like a rename.
+                    null
                 }
             }
             VerificationOperation.SELECT -> {

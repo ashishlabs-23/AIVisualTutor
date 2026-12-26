@@ -3,9 +3,9 @@ package tutor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import bridge.BlenderCaptureResult
-import bridge.BlenderScreenCaptureService
-import bridge.RobotBlenderScreenCaptureService
+import bridge.WindowCapturePort
+import bridge.WindowCaptureResult
+import bridge.defaultWindowCapturePort
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
  */
 class ScreenshotHelpCoordinator(
     private val controller: TutorController,
-    private val captureService: BlenderScreenCaptureService = RobotBlenderScreenCaptureService(),
+    private val captureService: WindowCapturePort = defaultWindowCapturePort(),
     private val analysisBoundary: ScreenshotAnalysisBoundary = SmartMultimodalScreenshotAnalyzer(),
     private val recommendationEngine: NextStepRecommendationEngine = AdaptiveNextStepRecommendationEngine()
 ) {
@@ -69,7 +69,7 @@ class ScreenshotHelpCoordinator(
         }
 
         try {
-            val captureResult = captureService.captureBlenderWorkspace(
+            val captureResult = captureService.captureWindow(
                 excludeOverlayAction = excludeOverlayAction,
                 restoreOverlayAction = restoreOverlayAction
             )
@@ -82,7 +82,7 @@ class ScreenshotHelpCoordinator(
                 val currentSessionKey = planId ?: "session_${controller.sessionContext.hashCode()}"
 
                 if (currentStep == null || currentStepIdx != inFlightStepIndex || currentSessionKey != inFlightSessionId) {
-                    if (captureResult is BlenderCaptureResult.Success) {
+                    if (captureResult is WindowCaptureResult.Success) {
                         cleanUpFile(captureResult.pngPath)
                     }
                     state = ScreenshotHelpWorkflowState.Cancelled("Session or step changed during capture.")
@@ -90,7 +90,7 @@ class ScreenshotHelpCoordinator(
                 }
 
                 when (captureResult) {
-                    is BlenderCaptureResult.Success -> {
+                    is WindowCaptureResult.Success -> {
                         val helpContext = ScreenshotHelpContext(
                             requestId = UUID.randomUUID().toString(),
                             sessionId = currentSessionKey,
@@ -119,35 +119,35 @@ class ScreenshotHelpCoordinator(
                         )
                         return true
                     }
-                    is BlenderCaptureResult.BlenderNotRunning -> {
+                    is WindowCaptureResult.NotRunning -> {
                         state = ScreenshotHelpWorkflowState.Error(
                             message = captureResult.message,
                             canRetry = true
                         )
                         return false
                     }
-                    is BlenderCaptureResult.BlenderMinimized -> {
+                    is WindowCaptureResult.Minimized -> {
                         state = ScreenshotHelpWorkflowState.Error(
                             message = captureResult.message,
                             canRetry = true
                         )
                         return false
                     }
-                    is BlenderCaptureResult.WindowNotFound -> {
+                    is WindowCaptureResult.WindowNotFound -> {
                         state = ScreenshotHelpWorkflowState.Error(
                             message = captureResult.message,
                             canRetry = true
                         )
                         return false
                     }
-                    is BlenderCaptureResult.InvalidImage -> {
+                    is WindowCaptureResult.InvalidImage -> {
                         state = ScreenshotHelpWorkflowState.Error(
                             message = "Captured screenshot is invalid: ${captureResult.diagnostic}",
                             canRetry = true
                         )
                         return false
                     }
-                    is BlenderCaptureResult.CaptureFailed -> {
+                    is WindowCaptureResult.CaptureFailed -> {
                         state = ScreenshotHelpWorkflowState.Error(
                             message = "Screenshot capture failed: ${captureResult.diagnostic}",
                             diagnostic = captureResult.cause?.message,

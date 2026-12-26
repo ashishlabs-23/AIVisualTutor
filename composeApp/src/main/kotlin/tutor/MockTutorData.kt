@@ -226,5 +226,6 @@ object MockTutorData {
         ApplicationType.BLENDER -> blenderSteps
         ApplicationType.PDF -> pdfSteps
         ApplicationType.EXCEL -> excelSteps
+        ApplicationType.GENERIC -> emptyList()
     }
 }

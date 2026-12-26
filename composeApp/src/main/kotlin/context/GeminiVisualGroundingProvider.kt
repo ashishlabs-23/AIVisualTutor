@@ -2,6 +2,7 @@ package context
 
 import chat.ApiKeyConfig
 import java.io.ByteArrayOutputStream
+import privacy.OutboundPolicy
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -19,7 +20,10 @@ class GeminiVisualGroundingProvider(
     private val model: String = "gemini-1.5-flash",
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(10))
-        .build()
+        .proxy(HttpClient.Builder.NO_PROXY)
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build(),
+    private val outboundPolicy: OutboundPolicy = OutboundPolicy.DEFAULT
 ) : VisualGroundingProvider {
 
     constructor(apiKey: String, model: String = "gemini-1.5-flash") : this(
@@ -30,10 +34,10 @@ class GeminiVisualGroundingProvider(
     override val providerId: String = "gemini-multimodal-grounding"
 
     override val availability: GroundingProviderAvailability
-        get() = if (apiKeyProvider().isNotBlank()) GroundingProviderAvailability.AVAILABLE else GroundingProviderAvailability.NOT_CONFIGURED
+        get() = if (apiKeyProvider().isNotBlank() && !ApiKeyConfig.isPlaceholder(apiKeyProvider())) GroundingProviderAvailability.UNAVAILABLE else GroundingProviderAvailability.NOT_CONFIGURED
 
     override val availabilityDiagnostic: String?
-        get() = if (apiKeyProvider().isNotBlank()) null else "GEMINI_API_KEY is not configured"
+        get() = if (apiKeyProvider().isNotBlank()) "cloud_disabled_by_outbound_policy" else "GEMINI_API_KEY is not configured"
 
     override suspend fun ground(request: VisualGroundingRequest): VisualGroundingResult {
         val apiKey = apiKeyProvider().trim()
@@ -45,6 +49,17 @@ class GeminiVisualGroundingProvider(
                 availability = GroundingProviderAvailability.NOT_CONFIGURED,
                 executionLocation = GroundingExecutionLocation.REMOTE,
                 metadata = mapOf("status" to "unconfigured_api_key")
+            )
+        }
+
+        if (!outboundPolicy.cloudEnabled) {
+            return VisualGroundingResult(
+                semantic = null,
+                geometry = null,
+                providerId = providerId,
+                availability = GroundingProviderAvailability.UNAVAILABLE,
+                executionLocation = GroundingExecutionLocation.REMOTE,
+                metadata = mapOf("status" to "cloud_disabled_by_outbound_policy")
             )
         }
 
@@ -97,6 +112,8 @@ class GeminiVisualGroundingProvider(
                 .timeout(Duration.ofSeconds(25))
                 .build()
 
+            outboundPolicy.requireAllowed(httpRequest.uri())
+            outboundPolicy.requireSafeClient(httpClient)
             val response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString())
             val latency = System.currentTimeMillis() - started
 
@@ -157,7 +174,7 @@ class GeminiVisualGroundingProvider(
             availability = GroundingProviderAvailability.AVAILABLE,
             executionLocation = GroundingExecutionLocation.REMOTE,
             latencyMillis = latency,
-            metadata = mapOf("status" to "box_not_parsed", "rawOutput" to responseBody.take(120))
+            metadata = mapOf("status" to "box_not_parsed")
         )
     }
 

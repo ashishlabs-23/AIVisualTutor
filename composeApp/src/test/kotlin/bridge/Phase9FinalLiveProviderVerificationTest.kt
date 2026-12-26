@@ -104,20 +104,16 @@ class Phase9FinalLiveProviderVerificationTest {
         assertTrue(stagingResult is ScreenshotAnalysisSubmissionResult.StagedForPhase9)
         assertTrue(stagingResult.statusMessage.contains("Phase 9"))
 
-        // 3. Invalid credentials handling (using safe dummy key against Gemini API)
+        // 3. Local-only denial before external authentication (dummy key)
         val invalidKeyAnalyzer = GeminiMultimodalScreenshotAnalyzer(
             apiKeyProvider = { "INVALID_SAFE_TEST_KEY_12345" },
             allowOfflineStagingWhenUnconfigured = false
         )
         val invalidKeyResult = invalidKeyAnalyzer.submitForAnalysis(context)
         assertTrue(invalidKeyResult is ScreenshotAnalysisSubmissionResult.Rejected)
-        // Gemini returns HTTP 400 or 403 on invalid key
-        assertTrue(
-            invalidKeyResult.reason.contains("400") ||
-            invalidKeyResult.reason.contains("403") ||
-            invalidKeyResult.reason.contains("failed") ||
-            invalidKeyResult.reason.contains("Invalid")
-        )
+        // Configuring a key cannot grant permission to send a screenshot.
+        assertTrue(invalidKeyResult.isConfigurationError)
+        assertTrue(invalidKeyResult.reason.contains("local-only outbound policy"))
 
         // 4. Invalid screenshot handling
         val emptyFile = File.createTempFile("empty_", ".png").apply { deleteOnExit() }
@@ -130,7 +126,7 @@ class Phase9FinalLiveProviderVerificationTest {
             appendLine("=== Phase 9 Failure Handling Audit ===")
             appendLine("Missing Credentials Handling: PASS (Graceful configuration diagnostic)")
             appendLine("Offline Staging Fallback: PASS (Safe unconfigured staging without fake AI)")
-            appendLine("Invalid Credentials Handling: PASS (Rejected with authentication error: ${invalidKeyResult.reason.take(80)}...)")
+            appendLine("Outbound Privacy: PASS (Blocked before authentication: ${invalidKeyResult.reason.take(80)}...)")
             appendLine("Invalid/Empty File Handling: PASS (Rejected with empty file diagnostic)")
             appendLine("All failure modes handled without application crash.")
         }

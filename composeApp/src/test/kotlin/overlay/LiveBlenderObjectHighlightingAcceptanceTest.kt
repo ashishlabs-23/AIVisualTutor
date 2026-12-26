@@ -1,5 +1,9 @@
 package overlay
 
+import adapter.TutorialModules
+import adapter.blender.BlenderModule
+import adapter.blender.BlenderTargetProjectionStrategy
+
 import adapter.AdapterHealthStatus
 import adapter.AdapterSnapshotResult
 import adapter.BlenderApplicationAdapter
@@ -44,9 +48,9 @@ class LiveBlenderObjectHighlightingAcceptanceTest {
 
         withLiveBlender { port, triggerFile ->
             val adapter = BlenderApplicationAdapter(port = port, timeoutMillis = 1500)
-            val service = DynamicTargetPositioningService(blenderAdapter = adapter)
+            val service = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(adapter))
             val controller = TutorController(
-                blenderAdapter = adapter,
+                modules = TutorialModules(BlenderModule(adapter)),
                 targetPositioningService = service
             )
 
@@ -79,7 +83,7 @@ class LiveBlenderObjectHighlightingAcceptanceTest {
             println("[EVIDENCE 1] Target Identified: '$identifiedObj'")
 
             val initialResult = service.resolveTarget(moveStep)
-            assertEquals(TargetLocalizationSource.BLENDER_3D_PROJECTION, initialResult.source)
+            assertEquals(TargetLocalizationSource.TARGET_PROJECTION, initialResult.source)
             assertTrue(initialResult.isSemanticallyVerified)
             assertNotNull(initialResult.region)
 

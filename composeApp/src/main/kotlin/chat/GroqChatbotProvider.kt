@@ -1,6 +1,7 @@
 package chat
 
 import java.io.ByteArrayOutputStream
+import privacy.OutboundPolicy
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -22,7 +23,10 @@ class GroqChatbotProvider(
     private val visionModel: String = "qwen/qwen3.8-27b",
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(10))
-        .build()
+        .proxy(HttpClient.Builder.NO_PROXY)
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build(),
+    private val outboundPolicy: OutboundPolicy = OutboundPolicy.DEFAULT
 ) : ChatbotProvider {
 
     constructor(apiKey: String) : this(
@@ -31,7 +35,7 @@ class GroqChatbotProvider(
 
     override suspend fun askTutor(context: ChatContext): ChatResponse {
         val key = apiKeyProvider().trim()
-        if (key.isBlank() || key == "MOCK_KEY") {
+        if (!outboundPolicy.cloudEnabled || key.isBlank() || key == "MOCK_KEY") {
             return generateOfflineGuidance(context)
         }
 
@@ -42,12 +46,13 @@ class GroqChatbotProvider(
         } catch (error: Exception) {
             val fallback = generateOfflineGuidance(context)
             fallback.copy(
-                explanation = "Groq API notice: ${error.message ?: error.javaClass.simpleName}. Using offline tutor context."
+                explanation = "Groq API notice: ${error.javaClass.simpleName}. Using offline tutor context."
             )
         }
     }
 
     private fun queryGroqApi(context: ChatContext, key: String): ChatResponse {
+        outboundPolicy.requireAllowed(URI.create("https://api.groq.com"))
         val endpoint = "https://api.groq.com/openai/v1/chat/completions"
         val hasVisualContext = context.includeVisualContext && context.screenshotCrop != null
         val selectedModel = if (hasVisualContext) visionModel else textModel
@@ -79,6 +84,8 @@ class GroqChatbotProvider(
             .timeout(Duration.ofSeconds(20))
             .build()
 
+        outboundPolicy.requireAllowed(request.uri())
+        outboundPolicy.requireSafeClient(httpClient)
         val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
 
         if (response.statusCode() in 200..299) {
@@ -92,7 +99,7 @@ class GroqChatbotProvider(
                 providerModel = selectedModel
             )
         } else {
-            throw RuntimeException("Groq API returned HTTP ${response.statusCode()}: ${response.body()}")
+            throw RuntimeException("Groq API returned HTTP ${response.statusCode()}")
         }
     }
 

@@ -28,6 +28,8 @@ import tutor.TutorController
 import ui.ScreenshotPreviewWindow
 import ui.TutorDock
 import ui.TutorPanel
+import ui.avatar.AvatarPresentationState
+import ui.avatar.AvatarWindow
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -48,10 +50,7 @@ import context.GroundingMode
 import context.GroundingRequest
 import context.ScreenToScreenshotTransform
 import context.ApplicationContext
-import context.BlenderVerificationWorkflow
 import context.ExpectedState
-import context.VerificationResult
-import context.VerificationRun
 import models.HighlightRegion
 import bridge.WgcScreenCaptureService
 import bridge.FrozenSnapshotRegionCaptureService
@@ -77,17 +76,34 @@ fun main() {
     }
     application {
     val controller = remember { TutorController() }
-    val overlayManager = remember { OverlayManager() }
+    val registry = remember { controller.modules.registry() }
+
+    val foreground = remember { WindowsApplicationContextProvider() }
+    var discoveryMessage by remember { mutableStateOf<String?>(null) }
+    var pendingChoice by remember { mutableStateOf<Pair<ApplicationContext, List<String>>?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var discoveryRevision by remember { mutableStateOf(0L) }
+    fun discover(window: ApplicationContext?, choice: String? = null) {
+        discoveryRevision++
+        pendingChoice = null
+        if (controller.activePlan != null || controller.currentStep != null) return
+        when (val result = registry.discover(window, choice = choice)) {
+            adapter.DiscoveryResult.Unavailable -> discoveryMessage = "No external window found. Try again on Windows."
+            is adapter.DiscoveryResult.Choose -> pendingChoice = checkNotNull(window) to result.candidates
+            is adapter.DiscoveryResult.Found -> if (controller.bindTarget(result.target)) {
+                discoveryMessage = null
+            }
+        }
+    }
+    val overlayManager = remember(controller.sessionContext.sessionId) { OverlayManager() }
     val previewScope = rememberCoroutineScope()
     val lifecycleLogger = remember { StderrContextLogger() }
     val globalCaptureHotkey = remember { GlobalCaptureHotkey(logger = lifecycleLogger) }
     val contextProcessor = remember { ContextProcessor(logger = lifecycleLogger) }
-    val blenderVerificationWorkflow = remember { BlenderVerificationWorkflow() }
     val groundingExperimentRunner = remember { GroundingExperimentRunner() }
     val regionCapture = remember { WgcScreenCaptureService(lifecycleLogger) }
     val selectionController = remember { RegionSelectionController(lifecycleLogger) }
-    val acquisition = remember { VisualContextAcquisition(selectionController, WindowsApplicationContextProvider(), regionCapture, contextProcessor, WindowsWindowFocusManager()) }
-    val blenderWindowLocator = remember { bridge.WindowsBlenderWindowLocator() }
+    val acquisition = remember { VisualContextAcquisition(selectionController, foreground, regionCapture, contextProcessor, WindowsWindowFocusManager()) }
 
     // Start with the full panel so the first-run UI is immediately visible.
     var isPanelExpanded by remember { mutableStateOf(true) }
@@ -100,81 +116,46 @@ fun main() {
     var previewEvidence by remember { mutableStateOf(ui.ScreenshotPreviewEvidence.pending(null)) }
     var captureStatus by remember { mutableStateOf<String?>(null) }
     var isCaptureInProgress by remember { mutableStateOf(false) }
-    var blenderVerificationRun by remember { mutableStateOf<VerificationRun?>(null) }
-    var isBlenderVerificationBusy by remember { mutableStateOf(false) }
-    var blenderVerificationFeedback by remember { mutableStateOf<String?>(null) }
     var groundingApplicationContext by remember { mutableStateOf<ApplicationContext?>(null) }
     var groundingDesktopRegion by remember { mutableStateOf<Rectangle?>(null) }
     var previewExperimentCaseId by remember { mutableStateOf("PREVIEW_${UUID.randomUUID()}") }
-
-    fun captureBlenderBaseline(expected: ExpectedState) {
-        previewScope.launch {
-            if (isBlenderVerificationBusy) return@launch
-            isBlenderVerificationBusy = true
-            blenderVerificationFeedback = "Connecting to Blender and capturing baseline..."
-            try {
-                val run = blenderVerificationWorkflow.captureBaseline(expected)
-                blenderVerificationRun = run
-                blenderVerificationFeedback =
-                    "Baseline captured from ${run.baseline?.sceneName ?: "the active scene"} in Blender."
-            } catch (exception: kotlinx.coroutines.CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                blenderVerificationRun = null
-                blenderVerificationFeedback =
-                    "Baseline unavailable: ${exception.message ?: "Could not capture Blender state."} Enable the AI Visual Tutor State Adapter in Blender."
-            } finally {
-                isBlenderVerificationBusy = false
-            }
+    var isAvatarVisible by remember { mutableStateOf(true) }
+    val module = controller.activeModule
+    val sessionId = controller.sessionContext.sessionId
+    var connected by remember(sessionId) { mutableStateOf(false) }
+    val companionContext = ui.avatar.CompanionContext.resolve(
+        controller.state.selectedApplication.displayName, controller.discoveredTarget != null,
+        module != null, connected
+    )
+    LaunchedEffect(sessionId, module) {
+        if (module == null) return@LaunchedEffect
+        while (true) {
+            connected = try { module.isAvailable() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { false }
+            delay(2500)
         }
     }
 
-    fun verifyBlenderAction(expected: ExpectedState) {
-        previewScope.launch {
-            if (isBlenderVerificationBusy) return@launch
-            val run = blenderVerificationRun
-            if (run == null || run.expected != expected) {
-                blenderVerificationFeedback = "Capture a new baseline for the selected operation first."
-                return@launch
-            }
-            isBlenderVerificationBusy = true
-            blenderVerificationFeedback = "Checking the current Blender scene..."
+    var isVerificationBusy by remember(sessionId) { mutableStateOf(false) }
+    var verificationJob by remember(sessionId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(sessionId) { onDispose { verificationJob?.cancel() } }
+    fun autoVerifyAction(expected: ExpectedState) {
+        if (isVerificationBusy || module == null) return
+        val step = controller.currentStep
+        verificationJob = previewScope.launch {
+            isVerificationBusy = true
             try {
-                val result: VerificationResult = blenderVerificationWorkflow.verifyAction(run)
-                blenderVerificationFeedback = "${result.status}: ${result.explanation} (saved run ${result.runId})"
-                blenderVerificationRun = null
-                controller.recordVerificationResult(result, expected)
-            } catch (exception: kotlinx.coroutines.CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                blenderVerificationFeedback =
-                    "Verification could not be saved: ${exception.message ?: "Unexpected error."}"
-            } finally {
-                isBlenderVerificationBusy = false
-            }
-        }
-    }
-
-    fun autoVerifyBlenderAction(expected: ExpectedState) {
-        previewScope.launch {
-            if (isBlenderVerificationBusy) return@launch
-            isBlenderVerificationBusy = true
-            blenderVerificationFeedback = "Auto-monitoring: capturing baseline in Blender..."
-            try {
-                val run = blenderVerificationWorkflow.captureBaseline(expected)
-                blenderVerificationRun = run
-                blenderVerificationFeedback = "Baseline recorded. Perform the action in Blender (auto-detecting state changes)..."
-                val result: VerificationResult = blenderVerificationWorkflow.autoVerifyAction(run)
-                blenderVerificationFeedback = "${result.status}: ${result.explanation}"
-                blenderVerificationRun = null
-                controller.recordVerificationResult(result, expected)
+                val result = module.verify(expected) ?: return@launch
+                if (sessionId == controller.sessionContext.sessionId && step == controller.currentStep) {
+                    controller.recordVerificationResult(result, expected)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (exception: Exception) {
-                blenderVerificationFeedback =
-                    "Auto-verification notice: ${exception.message ?: "Could not complete automatically; use manual verification."}"
+            } catch (_: Exception) {
+                discoveryMessage = "Automatic verification unavailable. Check the target and try again."
             } finally {
-                isBlenderVerificationBusy = false
+                isVerificationBusy = false
             }
         }
     }
@@ -261,6 +242,7 @@ fun main() {
                             windowHandle = it.windowHandle
                         )
                     }
+                    discover(groundingApplicationContext)
                     groundingDesktopRegion = capturedWindow?.bounds
                     val capturedAt = Instant.now()
                     previewPngPath = result.pngPath
@@ -331,7 +313,7 @@ fun main() {
         onDispose { controller.sessionContext.lastVisualContext?.image?.flush() }
     }
 
-    val dockSize = DpSize(160.dp, 52.dp)
+    val dockSize = DpSize(175.dp, 52.dp)
     val panelSize = DpSize(400.dp, 610.dp)
 
     val screenBounds = remember { java.awt.Toolkit.getDefaultToolkit().screenSize }
@@ -346,6 +328,48 @@ fun main() {
         mainWindowState.size = if (isPanelExpanded) panelSize else dockSize
     }
 
+    val avatarInitialX = (initialX - 440.dp).coerceAtLeast(20.dp)
+    val avatarWindowState = rememberWindowState(
+        position = WindowPosition(x = avatarInitialX, y = initialY),
+        size = DpSize(440.dp, 260.dp)
+    )
+
+    fun detectTarget() {
+        if (!scanning) previewScope.launch {
+            scanning = true
+            val revision = ++discoveryRevision
+            discoveryMessage = "Focus your target window within 3 seconds…"
+            try {
+                delay(3000)
+                val window = foreground.current()
+                if (revision == discoveryRevision) discover(window)
+            } finally {
+                scanning = false
+                if (controller.currentStep != null) discoveryMessage = null
+            }
+        }
+    }
+
+    AvatarWindow(
+        onCompanionAction = {
+            isPanelExpanded = true
+            when (companionContext.mode) {
+                ui.avatar.AssistanceMode.VISUAL_ONLY -> previewScope.launch { openRegionSelector() }
+                ui.avatar.AssistanceMode.UNBOUND, ui.avatar.AssistanceMode.DISCONNECTED -> detectTarget()
+                ui.avatar.AssistanceMode.LIVE -> Unit
+            }
+        },
+        controller = controller,
+        overlayManager = overlayManager,
+        companionContext = companionContext,
+        isVerificationBusy = isVerificationBusy,
+        visible = isTutorWindowsVisible && isAvatarVisible,
+        isWorkspaceOpen = isPanelExpanded,
+        onToggleWorkspace = { isPanelExpanded = !isPanelExpanded },
+        onCloseRequest = { isAvatarVisible = false },
+        windowState = avatarWindowState
+    )
+
     Window(
         onCloseRequest = ::exitApplication,
         state = mainWindowState,
@@ -356,8 +380,31 @@ fun main() {
         resizable = false,
         alwaysOnTop = true
     ) {
+        pendingChoice?.let { (window, ids) ->
+            androidx.compose.material.AlertDialog(
+                onDismissRequest = { pendingChoice = null },
+                title = { androidx.compose.material.Text("Choose an adapter") },
+                buttons = {
+                    androidx.compose.foundation.layout.Column {
+                        ids.forEach { id ->
+                            androidx.compose.material.TextButton(onClick = { discover(window, id) }) {
+                                androidx.compose.material.Text(id)
+                            }
+                        }
+                    }
+                }
+            )
+        }
         if (isPanelExpanded) {
             TutorPanel(
+                discoveryMessage = discoveryMessage,
+                onDetectTarget = ::detectTarget,
+                onResetTarget = {
+                    discoveryRevision++
+                    registry.forget()
+                    controller.selectApplication(controller.modules.primary.application)
+                    discoveryMessage = null
+                },
                 controller = controller,
                 overlayManager = overlayManager,
                 onClose = { isPanelExpanded = false },
@@ -375,12 +422,8 @@ fun main() {
                     previewScope.launch { capturePreviousWindow() }
                 },
                 captureStatus = captureStatus,
-                blenderVerificationBaselineExpected = blenderVerificationRun?.expected,
-                isBlenderVerificationBusy = isBlenderVerificationBusy,
-                blenderVerificationFeedback = blenderVerificationFeedback,
-                onCaptureBlenderBaseline = ::captureBlenderBaseline,
-                onVerifyBlenderAction = ::verifyBlenderAction,
-                onAutoVerifyBlenderAction = ::autoVerifyBlenderAction,
+                isVerificationBusy = isVerificationBusy,
+                onAutoVerifyAction = ::autoVerifyAction,
                 onRequestScreenshotHelp = {
                     previewScope.launch {
                         controller.requestScreenshotHelp(
@@ -388,10 +431,27 @@ fun main() {
                             restoreOverlayAction = { isTutorWindowsVisible = true }
                         )
                     }
-                }
+                },
+                isAvatarVisible = isAvatarVisible,
+                onToggleAvatar = {
+                    isAvatarVisible = !isAvatarVisible
+                    if (isAvatarVisible) {
+                        // Re-center floating avatar companion right next to the panel
+                        val currentPanelX = mainWindowState.position.x
+                        val currentPanelY = mainWindowState.position.y
+                        avatarWindowState.position = WindowPosition(
+                            x = (currentPanelX - 445.dp).coerceAtLeast(10.dp),
+                            y = currentPanelY
+                        )
+                    }
+                },
+                companionContext = companionContext
             )
         } else {
-            TutorDock(onClick = { isPanelExpanded = true })
+            TutorDock(
+                onClick = { isPanelExpanded = true },
+                avatarState = if (companionContext.available) AvatarPresentationState.COMPACT else AvatarPresentationState.OFFLINE
+            )
         }
     }
 
@@ -478,13 +538,17 @@ fun main() {
         )
     }
 
+    // Clear any stale step-specific highlight override when tutorial steps change
+    LaunchedEffect(controller.state.currentStepIndex, controller.activePlan) {
+        overlayManager.clearActiveRegion()
+    }
+
     if (overlayManager.isOverlayVisible) {
+        val overlayTarget = remember(module, sessionId) { module?.overlayTarget(controller.discoveredTarget?.binding) }
         val currentStep = controller.stepsForCurrentApp().getOrNull(controller.state.currentStepIndex)
-        val resolvedRegion = controller.state.currentHighlight
-            ?: overlayManager.activeHighlightRegion
-            ?: controller.state.adaptiveInstruction?.targetRegion
-            ?: currentStep?.targetRegion
+        val resolvedRegion = controller.displayRegion(overlayManager.activeHighlightRegion)
         val resolvedTitle = controller.state.adaptiveInstruction?.targetControlName
+            ?: currentStep?.targetControlName
             ?: currentStep?.title
             ?: "Step ${controller.state.currentStepIndex + 1}"
         val resolvedInstruction = controller.state.adaptiveInstruction?.instructionText
@@ -496,8 +560,9 @@ fun main() {
             activeHighlightRegion = resolvedRegion,
             stepTitle = resolvedTitle,
             stepInstruction = resolvedInstruction,
-            blenderWindowLocator = blenderWindowLocator,
+            target = overlayTarget,
             visible = isTutorWindowsVisible,
+            overlayManager = overlayManager,
             onCloseRequest = { overlayManager.hideOverlay() }
         )
     }
@@ -528,6 +593,7 @@ fun main() {
                 captureStatus = "Region captured; processing visual context..."
                 val targetDescription = controller.currentTargetDescription
                 groundingApplicationContext = activeSelectionSession?.applicationContext
+                discover(groundingApplicationContext)
                 groundingDesktopRegion = desktopBounds
                 previewExperimentCaseId = "PREVIEW_${activeSelectionSession?.regionId ?: UUID.randomUUID()}"
                 previewScope.launch {

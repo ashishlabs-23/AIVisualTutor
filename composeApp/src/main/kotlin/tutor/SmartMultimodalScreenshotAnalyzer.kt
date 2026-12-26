@@ -4,6 +4,8 @@ import chat.ApiKeyConfig
 
 /**
  * Smart multimodal screenshot analyzer that automatically routes screenshot analysis requests to:
+ * Built-in cloud providers enforce B1 local-only policy even when a key is present.
+ * Injected in-memory boundaries remain usable for tests. Selection never retries or fails over.
  * 1. Groq Cloud Vision (`qwen/qwen3.8-27b`) if `GROQ_API_KEY` is present.
  * 2. Google Gemini (`gemini-1.5-flash`) if `GEMINI_API_KEY` is present.
  * 3. Graceful offline staging diagnostics if neither key is configured.
@@ -18,21 +20,15 @@ class SmartMultimodalScreenshotAnalyzer(
     override suspend fun submitForAnalysis(context: ScreenshotHelpContext): ScreenshotAnalysisSubmissionResult {
         val groqKey = groqKeyProvider().trim()
         if (groqKey.isNotEmpty() && groqKey != "MOCK_KEY") {
-            val result = groqAnalyzer.submitForAnalysis(context)
-            if (result !is ScreenshotAnalysisSubmissionResult.Rejected) {
-                return result
-            }
+            return groqAnalyzer.submitForAnalysis(context)
         }
 
         val geminiKey = geminiKeyProvider().trim()
         if (geminiKey.isNotEmpty() && geminiKey != "MOCK_KEY") {
-            val result = geminiAnalyzer.submitForAnalysis(context)
-            if (result !is ScreenshotAnalysisSubmissionResult.Rejected) {
-                return result
-            }
+            return geminiAnalyzer.submitForAnalysis(context)
         }
 
-        // Neither key is configured or live provider rejected request: route to graceful offline staging
+        // Neither key is configured: route to graceful offline staging
         return geminiAnalyzer.submitForAnalysis(context)
     }
 }

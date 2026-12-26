@@ -12,6 +12,18 @@ This guide walks you through setting up your development environment, building, 
 
 ---
 
+## Optional desktop exercises and local inference
+
+**Excel (A4).** Use the installed Windows desktop edition of Excel, not Excel in a browser. Open one disposable, saved local `.xlsx` workbook in one Excel instance. Use a normal, unobstructed worksheet with no split/frozen panes and scroll to the top left. The initial exercise reads the existing window through Windows PowerShell 5.1 and Excel COM. It does not open, activate, save or edit a workbook. If Excel or the required Windows interfaces are unavailable, no lesson evidence is inferred from OCR or the numeric result.
+
+1. Add sample numbers to A1:A3 and select one cell on the intended sheet. In the tutor, click **Detect active app** and focus Excel within three seconds. Wait for the connection status.
+2. Choose **Enter =SUM(A1:A3) in B1**, then **Start Tutoring**. Return to Excel to see the projected cell when geometry is available. The highlight is suppressed for uncertain geometry, including hidden or merged B1, unsupported panes and background windows.
+3. Type `=SUM(A1:A3)` into B1, press Enter, reselect B1 and choose **Verify**. The exact formula, selection, window, workbook and worksheet must match. A displayed total is not sufficient. End the lesson before intentionally switching sheets and use detection again to establish a new binding.
+
+See [A3/A4 validation](../validation/universal/a3-a4-windows.md) for the remaining live acceptance checks. Use the manual **Windows tutor validation** GitHub Actions workflow on its disposable runner. Do not run the legacy live Blender capture suite on a workstation with open work: its setup terminates Blender processes.
+
+**Local inference (B2).** The stock desktop build needs no model. It does not automatically start a model server, discover weights or enable cloud fallback. [Developer assembly](B2_LOCAL_INFERENCE.md) requires explicit injection and trusted readiness probes. Follow the [validation plan](B2_VALIDATION_PLAN.md) before enabling local inference in a deployment. Leave it disabled when no approved configuration exists.
+
 ## 2. Required Software & SDKs
 
 Before building the project, ensure the following tools are installed on your workstation:

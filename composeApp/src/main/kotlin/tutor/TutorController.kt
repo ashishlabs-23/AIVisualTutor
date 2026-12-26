@@ -39,13 +39,14 @@ class TutorController(
     val goalPlanner: UserGoalPlanner = UserGoalPlanner(),
     loadMockTutorialByDefault: Boolean = false,
     screenshotHelpCoordinatorFactory: ((TutorController) -> ScreenshotHelpCoordinator)? = null,
-    recoveryCoordinatorFactory: ((TutorController) -> ClosedLoopRecoveryCoordinator)? = null,
+    private val recoveryCoordinatorFactory: ((TutorController) -> LessonRecovery)? = null,
     val modules: adapter.TutorialModules = adapter.desktopTutorialModules(),
     conversationCoordinatorFactory: ((TutorController) -> TutorConversationCoordinator)? = null
 ) {
     private val injectedPositioning = targetPositioningService
+    private var boundModule: adapter.TutorialModule? = null
     val activeModule: adapter.TutorialModule?
-        get() = modules.resolve(state.selectedApplication, discoveredTarget)
+        get() = if (discoveredTarget != null) boundModule else modules.resolve(state.selectedApplication, null)
     private val positioning get() = activeModule?.let { injectedPositioning ?: it.positioning }
     private fun abstain(reason: String) = TargetPositionResult(null, context.TargetLocalizationSource.ABSTAIN, 0.0, false, diagnostic = reason)
 
@@ -59,8 +60,10 @@ class TutorController(
     val screenshotHelpCoordinator: ScreenshotHelpCoordinator =
         screenshotHelpCoordinatorFactory?.invoke(this) ?: ScreenshotHelpCoordinator(this)
 
-    val recoveryCoordinator: ClosedLoopRecoveryCoordinator =
-        recoveryCoordinatorFactory?.invoke(this) ?: ClosedLoopRecoveryCoordinator(this)
+    private var sessionRecovery: LessonRecovery? = null
+    val recoveryCoordinator: LessonRecovery
+        get() = sessionRecovery ?: (recoveryCoordinatorFactory?.invoke(this)
+            ?: activeModule?.recovery(this) ?: ModuleRecovery(this, null)).also { sessionRecovery = it }
 
     val conversationCoordinator: TutorConversationCoordinator =
         conversationCoordinatorFactory?.invoke(this) ?: TutorConversationCoordinator(this)
@@ -91,6 +94,9 @@ class TutorController(
         resetTargetState()
         sessionContext = SessionContext(sessionId = target.binding.sessionId, application = target.application)
         selectApplication(target.application)
+        sessionRecovery?.reset()
+        sessionRecovery = null
+        boundModule = modules.resolve(target.application, target)?.forSession(target.binding)
         discoveredTarget = target
         lastPositionResult = null
         setHighlight(null)
@@ -388,8 +394,12 @@ class TutorController(
         val planStep = plan?.steps?.getOrNull(state.currentStepIndex)
         val stepId = planStep?.stepId ?: "step_${state.currentStepIndex + 1}"
 
+        if (activeModule?.requiresFreshEvidence == true && isVerifiedCurrentStep &&
+            result.status != context.VerificationStatus.SUCCESS) {
+            goalProgressState = goalProgressTracker.invalidateStep(stepId)
+        }
         // Diagnose failure root cause if applicable (Rule 2: distinguish learner vs infrastructure)
-        val diag = if (result.status == context.VerificationStatus.FAILURE && isVerifiedCurrentStep) diagnoseCurrentStep() else null
+        val diag = if (result.status == context.VerificationStatus.FAILURE && isVerifiedCurrentStep && activeModule?.requiresFreshEvidence != true) diagnoseCurrentStep() else null
         val (mismatchCategory, failureCause) = when (result.status) {
             context.VerificationStatus.SUCCESS -> null to pedagogy.FailureCause.LEARNER_ACTION
             context.VerificationStatus.UNCERTAIN -> null to pedagogy.FailureCause.UNCERTAIN_EVIDENCE
@@ -625,6 +635,10 @@ class TutorController(
 
     private fun resetTargetState() {
         stopLiveTargetTracking()
+        sessionRecovery?.reset()
+        sessionRecovery = null
+        boundModule = null
+        latestLearnerEvidence = null
         suppressedStep = null
         conversationCoordinator.clearHistory()
         screenshotHelpCoordinator.resetSync()
@@ -642,6 +656,7 @@ class TutorController(
         }
         if (activePlan != null && activePlan?.application != application) {
             activePlan = null
+            goalProgressState = goalProgressTracker.initializePlan(UserGoalPlan("", application, emptyList()))
         }
         val steps = if (activePlan != null && activePlan?.application == application) {
             activePlan!!.toTutorSteps()
@@ -703,7 +718,7 @@ class TutorController(
                     )
                 } else {
                     val lastObs = sessionContext.lastObservedState
-                    if (lastObs != null && recoveryCoordinator.workflow.verifier.matchesExpectedState(fromPlanStep.expectedState!!, lastObs)) {
+                    if (lastObs != null && recoveryCoordinator.matches(fromPlanStep.expectedState!!, lastObs)) {
                         goalProgressState = goalProgressTracker.recordStepVerification(
                             stepId = fromPlanStep.stepId,
                             verified = true,
@@ -796,7 +811,7 @@ class TutorController(
                         )
                     } else {
                         val lastObs = sessionContext.lastObservedState
-                        if (lastObs != null && recoveryCoordinator.workflow.verifier.matchesExpectedState(pastStep.expectedState!!, lastObs)) {
+                        if (lastObs != null && recoveryCoordinator.matches(pastStep.expectedState!!, lastObs)) {
                             goalProgressState = goalProgressTracker.recordStepVerification(
                                 stepId = pastStep.stepId,
                                 verified = true,

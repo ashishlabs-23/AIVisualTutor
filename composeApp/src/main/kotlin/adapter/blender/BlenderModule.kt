@@ -9,11 +9,12 @@ import context.DynamicTargetPositioningService
 import kotlinx.coroutines.runBlocking
 import models.ApplicationType
 import models.SessionContext
-import tutor.ClosedLoopRecoveryCoordinator
+import tutor.LessonRecovery
 import tutor.UserGoalPlan
 import tutor.UserGoalPlanner
 
 class BlenderModule(override val adapter: BlenderApplicationAdapter = BlenderApplicationAdapter()) : TutorialModule {
+    override fun recovery(controller: tutor.TutorController) = BlenderRecoveryCoordinator(controller)
     override val application = ApplicationType.BLENDER
     override val processes = setOf("blender")
     private val verification by lazy { context.BlenderVerificationWorkflow() }
@@ -21,6 +22,7 @@ class BlenderModule(override val adapter: BlenderApplicationAdapter = BlenderApp
         verification.autoVerifyAction(verification.captureBaseline(expected))
 
     override fun overlayTarget(binding: BoundSession?) = BlenderOverlayTarget(binding?.windowId)
+    override val supportsDemo = true
     override val supportsCapture = true
     override val positioning = DynamicTargetPositioningService(projectionStrategy = BlenderTargetProjectionStrategy(adapter))
     override val suggestions = listOf("Create a UV sphere", "Make a cube and move it up", "Delete the active object", "Switch to Edit Mode")
@@ -29,11 +31,12 @@ class BlenderModule(override val adapter: BlenderApplicationAdapter = BlenderApp
         ((lower.startsWith("create ") || lower.startsWith("make ")) && ("sphere" in lower || "cube" in lower)) ||
             "move" in lower || "delete" in lower || "rename" in lower
 
-    override fun plan(goal: String, planner: UserGoalPlanner, recovery: ClosedLoopRecoveryCoordinator,
+    override fun plan(goal: String, planner: UserGoalPlanner, recovery: LessonRecovery,
                       session: SessionContext): UserGoalPlan {
         // Preserve the existing planner's selection fallback until asynchronous planning (C1).
-        val current = recovery.workflow.lastObservation
-            ?: runBlocking { runCatching { recovery.workflow.provider.observe() }.getOrNull() }
+        val workflow = (recovery as? BlenderRecoveryCoordinator)?.workflow
+        val current = workflow?.lastObservation
+            ?: runBlocking { runCatching { workflow?.provider?.observe() }.getOrNull() }
         val selected = current?.selectedObjects?.firstOrNull()
             ?: current?.objects?.find { it.selected == true }?.name
             ?: current?.objects?.find { it.type == "MESH" }?.name

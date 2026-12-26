@@ -160,6 +160,17 @@ class GoalProgressTracker {
     /**
      * Returns true if and only if all mandatory outcomes are fully SATISFIED.
      */
+    fun invalidateStep(stepId: String): GoalProgressState {
+        val plan = currentPlan ?: return getCurrentState()
+        val step = plan.steps.find { it.stepId == stepId } ?: return getCurrentState()
+        completedStepIds.remove(stepId)
+        completedStepIndices.remove(step.stepIndex)
+        plan.requiredOutcomes.filter { it.id in step.targetedOutcomeIds }.forEach {
+            outcomeProgress[it.id] = computeOutcomeStatus(it, plan, completedStepIds)
+        }
+        return getCurrentState()
+    }
+
     fun isGoalCompleted(): Boolean {
         val plan = currentPlan ?: return false
         val mandatoryOutcomes = plan.requiredOutcomes.filter { it.importance == OutcomeRequirementLevel.MANDATORY }

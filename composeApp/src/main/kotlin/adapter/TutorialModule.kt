@@ -3,7 +3,7 @@ package adapter
 import context.DynamicTargetPositioningService
 import models.ApplicationType
 import models.SessionContext
-import tutor.ClosedLoopRecoveryCoordinator
+import tutor.LessonRecovery
 import tutor.UserGoalPlan
 import tutor.UserGoalPlanner
 
@@ -11,12 +11,17 @@ import tutor.UserGoalPlanner
 interface TutorialModule {
     val application: ApplicationType
     val adapter: ApplicationAdapter
+    fun forSession(binding: BoundSession): TutorialModule = this
+    fun recovery(controller: tutor.TutorController): LessonRecovery = tutor.ModuleRecovery(controller, this)
     val positioning: DynamicTargetPositioningService
     fun overlayTarget(binding: BoundSession?): overlay.OverlayTarget? = null
+    val supportsDemo: Boolean get() = false
+    val requiresFreshEvidence: Boolean get() = false
+    val goalHelp: String? get() = null
     val supportsCapture: Boolean get() = false
     val suggestions: List<String> get() = emptyList()
     fun isGoalRequest(lower: String): Boolean = false
-    fun plan(goal: String, planner: UserGoalPlanner, recovery: ClosedLoopRecoveryCoordinator,
+    fun plan(goal: String, planner: UserGoalPlanner, recovery: LessonRecovery,
              session: SessionContext): UserGoalPlan?
     val processes: Set<String> get() = emptySet()
     suspend fun verify(expected: context.ExpectedState): context.VerificationResult? = null
@@ -44,4 +49,4 @@ class TutorialModules(val primary: TutorialModule, vararg additional: TutorialMo
         entries[application]?.takeIf { target == null || (target.application == application && target.adapter === it.adapter) }
 }
 
-fun desktopTutorialModules() = TutorialModules(adapter.blender.BlenderModule())
+fun desktopTutorialModules() = TutorialModules(adapter.blender.BlenderModule(), adapter.excel.ExcelModule())

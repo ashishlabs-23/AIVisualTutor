@@ -80,8 +80,8 @@ fun WindowScope.TutorPanel(
     val isTutorialActive = (controller.activePlan != null || controller.hasLoadedMockTutorial) && allSteps.isNotEmpty() && step != null
     val scrollState = rememberScrollState()
 
-    var userGoalInput by remember { mutableStateOf("") }
-    var goalValidationError by remember { mutableStateOf<String?>(null) }
+    var userGoalInput by remember(controller.sessionContext.sessionId) { mutableStateOf("") }
+    var goalValidationError by remember(controller.sessionContext.sessionId) { mutableStateOf<String?>(null) }
     var inputQuery by remember { mutableStateOf("") }
     var showFullChat by remember { mutableStateOf(false) }
 
@@ -258,6 +258,9 @@ fun WindowScope.TutorPanel(
                     Text("Select a region for local text recognition. Automated verification is not available for this target yet.",
                         color = Color(0xFFCBD5E1), fontSize = 13.sp)
                     Text("Select screen region", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onOpenRegionSelector).padding(6.dp))
+                    var manual by remember(controller.sessionContext.sessionId) { mutableStateOf(false) }
+                    Text(if (manual) "Manually confirmed · not verified" else "Confirm manually (unverified)",
+                        color = Color(0xFFFBBF24), modifier = Modifier.clickable { manual = !manual }.padding(6.dp))
                     Text("Return to ${controller.modules.primary.application.displayName}", color = Color(0xFFC4B5FD), modifier = Modifier.clickable(onClick = onResetTarget).padding(6.dp))
                 }
             } else if (!isTutorialActive) {
@@ -271,6 +274,7 @@ fun WindowScope.TutorPanel(
                         .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    controller.activeModule?.goalHelp?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 12.sp) }
                     // Hero Mascot Introduction Card
                     Row(
                         modifier = Modifier
@@ -377,7 +381,7 @@ fun WindowScope.TutorPanel(
                                         val plan = controller.startUserGoal(trimmed)
                                         if (plan != null) {
                                             overlayManager.showOverlay()
-                                        }
+                                        } else goalValidationError = controller.activeModule?.goalHelp ?: "Choose a supported goal."
                                     }
                                 }
                                 .padding(vertical = 11.dp),
@@ -459,7 +463,7 @@ fun WindowScope.TutorPanel(
                     }
 
                     // Optional Demo / Test Data
-                    Row(
+                    if (controller.activeModule?.supportsDemo == true) Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -927,6 +931,7 @@ fun WindowScope.TutorPanel(
                                 val isCurrentCompleted = controller.isStepIndexCompleted(state.currentStepIndex)
                                 val bubbleTitle = when (recoveryState) {
                                     is tutor.ClosedLoopRecoveryState.Verifying -> "Checking ${companionContext.name} state…"
+                                    is tutor.ClosedLoopRecoveryState.VerifiedFailure -> "Not verified"
                                     is tutor.ClosedLoopRecoveryState.VerifiedSuccess -> "Action Verified! ✔"
                                     is tutor.ClosedLoopRecoveryState.RecoveryRecommended -> "Not Verified (Attempt ${recoveryState.attemptNumber} of ${controller.recoveryCoordinator.policy.maxVerifiedFailuresPerStep})"
                                     is tutor.ClosedLoopRecoveryState.RetryLimitReached -> "Retry Limit Reached"
@@ -962,6 +967,7 @@ fun WindowScope.TutorPanel(
 
                                 val bubbleText = when (recoveryState) {
                                     is tutor.ClosedLoopRecoveryState.Verifying -> "Comparing the current application state with the expected result…"
+                                    is tutor.ClosedLoopRecoveryState.VerifiedFailure -> recoveryState.verificationResult.explanation
                                     is tutor.ClosedLoopRecoveryState.VerifiedSuccess -> recoveryState.explanation
                                     is tutor.ClosedLoopRecoveryState.RecoveryRecommended -> {
                                         val diagExp = recoveryState.diagnosticReport?.primaryMismatch?.explanation

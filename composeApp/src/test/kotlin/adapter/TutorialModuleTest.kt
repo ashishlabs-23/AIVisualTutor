@@ -17,7 +17,7 @@ class TutorialModuleTest {
         override val positioning = DynamicTargetPositioningService()
         val started = CompletableDeferred<Unit>()
         val stopped = CompletableDeferred<Unit>()
-        override fun plan(goal: String, planner: UserGoalPlanner, recovery: ClosedLoopRecoveryCoordinator,
+        override fun plan(goal: String, planner: UserGoalPlanner, recovery: LessonRecovery,
                           session: SessionContext): UserGoalPlan? = null
         override suspend fun revision(): TargetRevision? {
             started.complete(Unit)

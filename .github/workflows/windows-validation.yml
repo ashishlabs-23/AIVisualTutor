@@ -24,7 +24,7 @@ jobs:
             --tests 'overlay.Phase14DesktopOverlayTest' --tests 'overlay.OverlayManagerTest' `
             --tests 'overlay.OverlayTargetTest' --tests 'context.*Projection*' `
             --tests 'tutor.ClosedLoopRecoveryCoordinatorTest' --tests 'adapter.*' `
-            --tests 'ui.avatar.*'
+            --tests 'ui.avatar.*' --tests 'inference.*' --tests 'privacy.*'
       - name: Publish counts, not screenshots or desktop contents
         if: always()
         shell: pwsh

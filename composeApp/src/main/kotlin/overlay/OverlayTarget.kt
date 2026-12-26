@@ -18,18 +18,19 @@ sealed interface OverlaySnapshot {
         val id: String,
         val visibility: WindowVisibility,
         val clientX: Int,
-        val clientY: Int
+        val clientY: Int,
+        val freshScreenRegion: HighlightRegion? = null
     ) : OverlaySnapshot
 }
 
 /** A null snapshot means no window capability: only explicit screen coordinates are usable. */
 fun overlayRegion(region: HighlightRegion?, snapshot: OverlaySnapshot?,
                   screenX: Float = 0f, screenY: Float = 0f): HighlightRegion? {
-    region ?: return null
     val window = snapshot as? OverlaySnapshot.Window
     if (snapshot != null && window?.visibility != WindowVisibility.FOREGROUND) return null
-    if (!region.isScreenCoordinates && window == null) return null
-    val x = if (region.isScreenCoordinates) region.x else region.x + checkNotNull(window).clientX
-    val y = if (region.isScreenCoordinates) region.y else region.y + checkNotNull(window).clientY
-    return region.copy(x = x - screenX, y = y - screenY, isScreenCoordinates = true)
+    val target = window?.freshScreenRegion ?: region ?: return null
+    if (!target.isScreenCoordinates && window == null) return null
+    val x = if (target.isScreenCoordinates) target.x else target.x + checkNotNull(window).clientX
+    val y = if (target.isScreenCoordinates) target.y else target.y + checkNotNull(window).clientY
+    return target.copy(x = x - screenX, y = y - screenY, isScreenCoordinates = true)
 }

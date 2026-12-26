@@ -627,7 +627,7 @@ class ClosedLoopRecoveryCoordinatorTest {
     @Test
     fun p11_15_changingActiveGoalInvalidatesPendingOperationsAndClearsHistory(): Unit = runBlocking {
         val controller = createTestController()
-        val coordinator = controller.recoveryCoordinator
+        val coordinator = controller.recoveryCoordinator as ClosedLoopRecoveryCoordinator
 
         fakeRecordFailure(coordinator, 0)
         assertEquals(1, coordinator.getVerifiedFailuresCount(0))

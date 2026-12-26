@@ -342,7 +342,10 @@ fun main() {
             try {
                 delay(3000)
                 val window = foreground.current()
-                if (revision == discoveryRevision) discover(window)
+                if (revision == discoveryRevision && controller.currentStep == null) {
+                    registry.forget()
+                    discover(window)
+                }
             } finally {
                 scanning = false
                 if (controller.currentStep != null) discoveryMessage = null
@@ -544,7 +547,10 @@ fun main() {
     }
 
     if (overlayManager.isOverlayVisible) {
-        val overlayTarget = remember(module, sessionId) { module?.overlayTarget(controller.discoveredTarget?.binding) }
+        val overlayTarget = remember(module, sessionId, controller.activePlan?.planId) {
+            if (module?.requiresFreshEvidence == true && controller.activePlan == null) null
+            else module?.overlayTarget(controller.discoveredTarget?.binding)
+        }
         val currentStep = controller.stepsForCurrentApp().getOrNull(controller.state.currentStepIndex)
         val resolvedRegion = controller.displayRegion(overlayManager.activeHighlightRegion)
         val resolvedTitle = controller.state.adaptiveInstruction?.targetControlName

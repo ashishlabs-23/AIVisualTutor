@@ -6,6 +6,22 @@ AI Visual Tutor is an intelligent Windows desktop application built with Kotlin,
 
 ---
 
+## Manual setup and checks (Windows)
+
+1. Install **JDK 17** and set `JAVA_HOME`. Use Windows PowerShell 5.1 for desktop Excel. The optional Windows capture bridge needs the .NET 10 SDK. See [installation](docs/INSTALLATION.md) for the build steps. From the repository root run `.\gradlew.bat :composeApp:run` (first build needs dependency access). No model or cloud API key is required.
+2. **Excel:** Open one installed desktop Excel instance, not Excel for the web. Save a disposable `.xlsx` locally. Use a normal worksheet, no split or frozen panes, no merged or hidden target cells, scrolled to A1. Put 1, 2, 3 into A1:A3. Select a cell, click **Detect active app** in the tutor and refocus Excel within three seconds. Wait for connection. Select or type one goal below, then click **Start Tutoring**.
+
+   | Goal | Enter in Excel | Expected display |
+   |---|---|---:|
+   | `Enter =SUM(A1:A3) in B1` | `=SUM(A1:A3)` in B1 | 6 |
+   | `Enter =AVERAGE(A1:A3) in B2` | `=AVERAGE(A1:A3)` in B2 | 2 |
+   | `Enter =MAX(A1:A3) in B3` | `=MAX(A1:A3)` in B3 | 3 |
+
+   Return to Excel for the highlight. Enter the formula yourself, press Enter, **reselect the target cell** and click **Verify**. A number or text that looks like a formula is not sufficient. End the lesson before changing documents and detect again. Check that another sheet, a wrong target or a changed formula cannot pass. Verify window movement, focus changes and mixed-DPI alignment manually. Missing geometry hides the outline; it is not a verification result.
+3. **Blender:** Follow the [add-on setup](#blender-api-connection--integration-setup) for live verification. Save your work first. Legacy live capture tests can terminate running Blender processes; use a disposable Windows machine or the manual **Windows tutor validation** GitHub Actions workflow, not a working desktop. CI does not prove live Office or Blender behavior.
+4. **Local AI:** The stock launcher uses built-in guidance. There is no end-user model switch yet. Starting a server or setting API keys does not activate it. For an approved development build, [wire the deployment](docs/B2_LOCAL_INFERENCE.md#desktop-startup), verify the server process, model integrity/license and outbound isolation, and complete the [Windows hardware and latency checklist](docs/B2_VALIDATION_PLAN.md). The app does not install weights or manage the server. To roll back, launch without a deployment and stop the separately managed server.
+5. **Screenshots:** Automatic redaction is a tested component, not yet connected to preview. Use only synthetic data for capture tests. Do not assume sensitive content is masked. Built-in cloud dispatch remains blocked.
+
 ## Key Capabilities
 
 * **Unified Tutorial & Real-Time Assistant Interface:**
@@ -16,10 +32,7 @@ AI Visual Tutor is an intelligent Windows desktop application built with Kotlin,
   * **Interactive Chat & Pedagogical Explanation Tabs:** Chat directly with the tutor or view in-depth conceptual hints, reflection questions, and adaptive guidance rationale.
   * **Current Progress Checklist:** Visual task progression checklist tracking completed steps, current active task, and remaining goals.
 
-* **Conversational AI Framework (Groq & Gemini):**
-  * **Groq Cloud Integration:** Powered by ultra-fast `openai/gpt-oss-120b` for deep instruction reasoning and `qwen/qwen3.8-27b` for multimodal vision queries, executed asynchronously over `Dispatchers.IO`.
-  * **Automatic Secret Discovery:** Seamlessly resolves `GROQ_API_KEY` from `.env`, process environment variables, or in-memory settings without false "missing key" warnings.
-  * **Accurate Status Indicators:** Unambiguous `● Groq Ultra-Fast AI (Active)` status with integrated key management.
+* **Conversation and guidance:** The avatar and panel share a conversation coordinator. Approved B2 text replies are guidance only. Legacy provider key indicators do not authorize network traffic.
   * **Deterministic State Mismatch Diagnosis:** When clicking "I'm Stuck", the tutor immediately runs `StateMismatchDiagnosticEngine` to identify discrepancies (e.g., Object Mode vs Edit Mode, active object selection) and provides deterministic recovery guidance even when offline.
 
 * **Layered Dynamic Target Positioning & Visual Glow Overlay:**
@@ -172,16 +185,7 @@ When both Blender and the tutor desktop application are running:
    cd AIVisualTutor
    ```
 
-2. **Configure API Keys (Optional):**
-   Copy `.env.example` to `.env` and set your preferred provider key:
-   ```env
-   # Groq Cloud API Key (Recommended for ultra-fast response)
-   GROQ_API_KEY=your_groq_api_key_here
-
-   # Google Gemini API Key
-   GEMINI_API_KEY=your_gemini_api_key_here
-   ```
-   *Note: If no keys are provided, the tutor runs in local offline mode using built-in deterministic pedagogical rules. No API key is required for Blender.*
+2. **Use the offline defaults.** No API key or `.env` file is required. Review the manual checks above before live testing.
 
 3. **Run the Application:**
    ```powershell
@@ -189,11 +193,10 @@ When both Blender and the tutor desktop application are running:
    .\gradlew.bat :composeApp:run
    ```
 
-4. **Run the Test Suite:**
+4. **Run focused tests without Office or model weights:**
    ```powershell
-   .\gradlew.bat test
+   .\gradlew.bat :composeApp:test --tests 'inference.*' --tests 'privacy.*' --tests 'adapter.Excel*' --tests 'adapter.CrossApplicationTest'
    ```
-   *Validated Baseline: 346 tests executed, 343 passed, 0 failures, 3 skipped (100% pass rate).*
 
 ---
 

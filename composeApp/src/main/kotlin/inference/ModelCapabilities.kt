@@ -45,7 +45,11 @@ class ModelCapabilityDetector(
     private val readinessProbe: ReadinessProbe,
     private val capabilityProbe: CapabilityProbe
 ) {
-    fun detect(configuration: LocalModelConfiguration, control: ExecutionControl): ModelCapabilities {
+    fun detect(
+        configuration: LocalModelConfiguration,
+        control: ExecutionControl,
+        required: Collection<ModelCapability> = ModelCapability.entries
+    ): ModelCapabilities {
         fun blocked(status: ProbeStatus) = ModelCapabilities(emptyMap(), status)
         if (control.cancellation.isCancelled()) return blocked(ProbeStatus.CANCELLED)
         if (!configuration.enabled) return blocked(ProbeStatus.UNSUPPORTED)
@@ -57,7 +61,7 @@ class ModelCapabilityDetector(
             if (status != ProbeStatus.SUPPORTED) return blocked(status)
         }
         val statuses = mutableMapOf<ModelCapability, ProbeStatus>()
-        for (capability in ModelCapability.values()) {
+        for (capability in required) {
             val status = guarded(control) { capabilityProbe.check(configuration, capability, control) }
             if (status == ProbeStatus.CANCELLED) return blocked(status)
             statuses[capability] = status

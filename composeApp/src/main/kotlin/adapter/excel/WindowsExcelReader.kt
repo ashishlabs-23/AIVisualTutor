@@ -21,14 +21,15 @@ class WindowsExcelReader(
 ) : ExcelReader {
     init { require(timeoutMillis in 1..10_000) }
 
-    override suspend fun read(windowId: String): ExcelSnapshot? = withContext(Dispatchers.IO) {
+    override suspend fun read(windowId: String, target: ExcelCellTarget): ExcelSnapshot? = withContext(Dispatchers.IO) {
         if (!validExcelWindowId(windowId) || !isWindows()) return@withContext null
         val (pid, hwnd) = windowId.split(':')
         try {
             coroutineContext.ensureActive()
-            val output = scriptRunner(SCRIPT.replace("@PID@", pid).replace("@HWND@", hwnd), timeoutMillis)
+            val output = scriptRunner(SCRIPT.replace("@PID@", pid).replace("@HWND@", hwnd)
+                .replace("@TARGET@", target.address), timeoutMillis)
             coroutineContext.ensureActive()
-            output?.let { parse(it, windowId) }
+            output?.let { parse(it, windowId, target) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -37,15 +38,15 @@ class WindowsExcelReader(
         }
     }
 
-    private fun parse(output: String, windowId: String): ExcelSnapshot? {
+    private fun parse(output: String, windowId: String, target: ExcelCellTarget): ExcelSnapshot? {
         if (output.length > MAX_OUTPUT_BYTES) return null
         val fields = output.trim().split('|')
-        if (fields.size != 11 || fields[0] != "A4") return null
+        if (fields.size != 12 || fields[0] != "A4") return null
         fun decode(index: Int) = String(Base64.getDecoder().decode(fields[index]), Charsets.UTF_8)
         val actualWindow = decode(1)
-        if (actualWindow != windowId) return null
-        val bounds = if (fields.drop(7).all { it.isEmpty() }) null else {
-            val coordinates = fields.drop(7).map { it.toIntOrNull() ?: return null }
+        if (actualWindow != windowId || decode(7) != target.address) return null
+        val bounds = if (fields.drop(8).all { it.isEmpty() }) null else {
+            val coordinates = fields.drop(8).map { it.toIntOrNull() ?: return null }
             val (x, y, width, height) = coordinates
             if (width <= 0 || height <= 0 || x.toLong() + width > Int.MAX_VALUE ||
                 y.toLong() + height > Int.MAX_VALUE) return null
@@ -53,7 +54,7 @@ class WindowsExcelReader(
         }
         return ExcelSnapshot(
             actualWindow, decode(2), decode(3), decode(5).ifEmpty { null },
-            decode(6).ifEmpty { null }, bounds, decode(4)
+            decode(6).ifEmpty { null }, bounds, decode(4), target
         ).takeIf { it.hasIdentity() }
     }
 
@@ -117,7 +118,9 @@ class WindowsExcelReader(
                 §book = [string]§wb.FullName
                 §sheet = [string]§ws.Name
                 §code = [string]§ws.CodeName
-                §cell = §ws.Range('B1')
+                §cell = §ws.Range('@TARGET@')
+                §targetAddress = [string]§cell.Address(§false, §false, 1)
+                if (§targetAddress -cne '@TARGET@' -or [long]§cell.CountLarge -ne 1) { exit 1 }
                 # Range.Formula alone may expose a text constant that looks like a formula.
                 §hasFormula = ([bool]§cell.HasFormula)
                 §formula = if (§hasFormula) { [string]§cell.Formula } else { '#NO_FORMULA' }
@@ -143,7 +146,9 @@ class WindowsExcelReader(
                         §cell.MergeCells -or [double]§cell.Width -le 0 -or [double]§cell.Height -le 0) { throw 'geometry' }
                     §pane = §win.ActivePane
                     §visible = §pane.VisibleRange
-                    if ([int]§visible.Row -gt 1 -or [int]§visible.Column -gt 2 -or
+                    if ([int]§visible.Row -gt [int]§cell.Row -or [int]§visible.Column -gt [int]§cell.Column -or
+                        ([int]§visible.Row + [int]§visible.Rows.Count) -le [int]§cell.Row -or
+                        ([int]§visible.Column + [int]§visible.Columns.Count) -le [int]§cell.Column -or
                         [int]§pane.ScrollRow -ne 1 -or [int]§pane.ScrollColumn -ne 1) { throw 'geometry' }
                     §grids = @([ExcelA4Native]::Grids(§expectedHwnd))
                     if (§grids.Count -ne 1) { throw 'geometry' }
@@ -170,6 +175,7 @@ class WindowsExcelReader(
                 if (§owner -ne [uint32]@PID@ -or [long]§againWin.Hwnd -ne [long]@HWND@ -or
                     [string]§againWb.FullName -cne §book -or [string]§againWs.Name -cne §sheet -or
                     [string]§againWs.CodeName -cne §code -or §afterAddress -cne §address -or
+                    [string]§cell.Address(§false, §false, 1) -cne §targetAddress -or
                     [bool]§cell.HasFormula -ne §hasFormula -or
                     (§hasFormula -and [string]§cell.Formula -cne §formula)) { exit 1 }
                 # Geometry must also survive movement/scroll/zoom and focus changes during the read.
@@ -183,7 +189,7 @@ class WindowsExcelReader(
                     }
                 }
                 §fields = @('A4')
-                foreach (§value in @('@PID@:@HWND@', §book, §sheet, §code, §address, §formula)) {
+                foreach (§value in @('@PID@:@HWND@', §book, §sheet, §code, §address, §formula, §targetAddress)) {
                     §fields += [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]§value))
                 }
                 [Console]::Out.WriteLine((§fields + §geometry) -join '|')

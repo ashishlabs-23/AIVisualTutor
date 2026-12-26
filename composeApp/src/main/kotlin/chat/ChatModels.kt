@@ -22,7 +22,8 @@ data class ChatMessage(
     val isError: Boolean = false,
     val stepIndex: Int? = null,
     val goalId: String? = null,
-    val source: ConversationSource = ConversationSource.WORKSPACE_PANEL
+    val source: ConversationSource = ConversationSource.WORKSPACE_PANEL,
+    val guidanceOnly: Boolean = false
 )
 
 data class ChatContext(
@@ -47,8 +48,11 @@ data class ChatResponse(
     val targetControl: String? = null,
     val suggestedAction: String? = null,
     val confidence: Double = 1.0,
-    val providerModel: String = "openai/gpt-oss-120b"
+    val providerModel: String = "openai/gpt-oss-120b",
+    val guidanceOnly: Boolean = false
 )
+
+interface QuestionOnlyProvider { val textOnly: Boolean }
 
 fun interface ChatbotProvider {
     suspend fun askTutor(context: ChatContext): ChatResponse

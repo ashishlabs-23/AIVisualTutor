@@ -1,6 +1,6 @@
 # B2 validation checklist
 
-**Decision: keep B2 opt-in; production release is blocked.** The text transport and runtime exist. Desktop activation, production probes, process-tree isolation and target-Windows measurements remain open. Review baseline: `cee26e9`, 2026-12-26.
+**Decision: keep B2 opt-in; production release is blocked.** The text transport and runtime exist. Stock deployment activation, production probes, process-tree isolation and target-Windows measurements remain open. Original review baseline: `cee26e9`. Updated for desktop host integration, 2026-12-26.
 
 ## Evidence and implementation limits
 
@@ -9,14 +9,14 @@ Paths below are relative to the repository root unless linked.
 | Finding | Evidence | Validation consequence |
 |---|---|---|
 | Only CHAT executes through B2. PLAN, ANALYZE_IMAGE and LOCATE have contracts and selection rules. | `inference/InferenceRouter.kt:12–38`, `LocalModelClient.kt:50–64`, `LocalInferenceRuntime.kt:51–59`, under `composeApp/src/main/kotlin/` | Do not claim executable planning, vision or grounding from a successful route. |
-| Default configuration is disabled; no main-source call constructs the runtime, detector or text adapter. | `inference/ModelCapabilities.kt:12–16`; constructor search below; [explicit assembly](B2_LOCAL_INFERENCE.md#explicit-assembly) | Desktop integration and owner-controlled shutdown need separate implementation and tests. There is no B2 text enable flag to document as working. |
-| Six readiness checks are mandatory, but supplied by trusted injected code. All four capabilities are probed afresh, even for CHAT. | `inference/ModelCapabilities.kt:18–31,48–78` | No production ownership, confinement, integrity or behavioral attestation is supplied. Unrelated slow probes can consume CHAT's shared deadline. A direct low-level client call does not perform readiness checks. |
+| `Main.kt` supplies an app-scoped `DesktopInferenceHost`; `launchDesktop(null)` keeps the shipped build disabled. | [Desktop startup](B2_LOCAL_INFERENCE.md#desktop-startup), `DesktopInferenceHostTest` | Validate injected deployments with real trusted probes; no stock enable flag or model installer. |
+| Six readiness checks are mandatory. Router requests only operation-specific capabilities; CHAT requests TEXT. | `ModelCapabilities.kt`, `InferenceRouter.kt`, `DesktopInferenceHostTest` | Full diagnostics still probe all four. Production ownership, confinement, integrity and behavioral attestation remain open. |
 | Runtime provides UTF-8 bounds, one worker, one busy slot and a whole-operation deadline. | `inference/LocalInferenceRuntime.kt:25–105` | Test cancellation and late-result rejection. An uncooperative extension retains the slot; `close()` cannot forcibly stop arbitrary JVM code. |
 | Text adapter pins numeric loopback HTTP and `/v1/chat/completions`; final URI/client checks precede dispatch. | `inference/LlamaCppTextClient.kt:19–103`; `privacy/OutboundPolicy.kt:8–50` | Defaults: 32 KiB encoded request, 64 KiB response, 16 KiB reply, 512 tokens. The memory check is a buffer envelope, not model/server memory enforcement. |
 | Smart chat sends only `question`; enabled-runtime failure never selects another provider. Null/disabled runtime preserves legacy selection. | `chat/SmartChatbotProvider.kt:23–63`; `LocalInferenceRuntimeTest.kt:102–145` | Preserve coroutine cancellation. No screenshot, history/state, tool execution or task-completion authority belongs in this path. Built-in selected providers remain B1-gated. |
 | B1 blocks built-in cloud dispatch even with keys; DEFAULT denies loopback too. ApprovedPayload only snapshots a locally authorized payload. | `privacy/OutboundPolicy.kt`, `ApprovedPayload.kt`; [provider scope](B1_OUTBOUND_POLICY.md#guarded-provider-paths); `privacy/OfflinePolicyTest.kt` | B1 is not a firewall, redactor or consent flow. Trusted extensions can open sockets independently. B3/B4 remain separate gates. |
 | Legacy local grounding already executes a configured multimodal CLI, separately from B2. | `context/LlamaCppVisualGroundingProvider.kt:100–181,410–467,502–511` | Do not describe all grounding as unimplemented. Its file/memory checks, temporary output and direct-process cancellation do not establish B2 probe integration or descendant-process confinement. |
-| General installation docs contain no B2 assembly/provisioning instructions. | [INSTALLATION.md](INSTALLATION.md); [B2 setup and limits](B2_LOCAL_INFERENCE.md) | Before activation, document the actual approved runtime, ownership, probes, artifacts, isolation and teardown. Do not invent automatic provisioning. |
+| [Manual steps](../README.md#manual-setup-and-checks-windows) cover the offline build and developer injection. | [Installation](INSTALLATION.md) | Publish actual approved artifacts, isolation and teardown before activation. |
 
 ## Reproducible checks without model weights
 
@@ -57,7 +57,7 @@ Use no real learner text, credentials, screenshots or personal file paths. Exist
 - [ ] Provision runtime/weights separately with approval; record exact revisions, checksums and licenses, including redistribution restrictions and notices. No automatic downloads during lessons. Reject missing, substituted or unapproved artifacts.
 - [ ] Demonstrate OS-enforced outbound denial for the app, server and descendants, including DNS, proxy and helper processes. Record permitted loopback traffic and zero unauthorized connections in a controlled isolated environment. A pinned URL or a disconnected network alone is insufficient proof.
 - [ ] Establish runtime ownership and safe startup/teardown; bind only approved loopback interfaces, deny forwarding, suppress private request/output logs and constrain server context, concurrency and process-tree resources. Re-attest after restart or port rebinding.
-- [ ] Wire explicit desktop opt-in and lifecycle cancellation; invalidate results on session/window changes. Preserve known recipes/native facts/OCR with no model or unavailable service. Distinguish guidance from verified completion.
+- [ ] Validate the wired desktop lifecycle with real window and listener changes. Synthetic tests cover host close, disabled operation and advice-only replies. Preserve known recipes/native facts/OCR without a model.
 - [ ] Set and measure target-specific timeout/RAM limits. The default SmartChat budget is 30 seconds and 4 MiB for application-side controls, not a 4 MiB model limit. Enforce model-process memory separately.
 - [ ] Validate legacy visual providers separately before reuse; do not infer their safety from B2 CHAT tests. Keep planning/vision/grounding disabled unless their adapters and independent validators pass their own gates.
 - [ ] Update installation instructions for the approved deployment and rollback path before activation. Retain B1 denial through rollback; do not enable cloud without separate B3/B4 acceptance.

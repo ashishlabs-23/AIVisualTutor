@@ -2,9 +2,17 @@
 
 B2 now has a usable local text path, not just selection contracts. It is **disabled by default**, has no ambient endpoint/model discovery, and cannot authorize cloud dispatch. Changes are confined to main/test `kotlin/inference/`, `chat/SmartChatbotProvider.kt`, and this document. There are no build/dependency, UI, provider-factory, model-download or process-launch changes.
 
+## Desktop startup
+
+`Main.kt` calls `launchDesktop(null)` by default. One `DesktopInferenceHost` is remembered for the composition. The existing controller factory supplies it to the single conversation coordinator used by both avatar and panel. No model or socket is needed at startup. The host builds the HTTP client and worker lazily on the IO dispatcher. Compose disposal cancels the active conversation and closes the worker; the external server belongs to its operator.
+
+For an approved developer build **only**, pass `DesktopInferenceDeployment(configuration, readinessProbe, capabilityProbe)` to `launchDesktop` instead of `null`. This is a code-level integration point, not an environment variable, server auto-discovery or an end-user switch. The probes must be supplied by trusted deployment code. Verify actual listener ownership and isolation before sending any text. An enabled but invalid or unready deployment returns unavailable, never a second provider. Remove the deployment and restart to roll back. See the [release gates](B2_VALIDATION_PLAN.md).
+
+The desktop text path builds a question-only context; its messages cannot inherit automatic highlighting, verification controls or response callbacks. Native lesson verification remains separate. The coordinator retains session, step and goal guards. Endpoint replacement and live application switching still need Windows acceptance.
+
 ## Explicit assembly
 
-An embedding application must supply approved configuration, trusted readiness/capability probes, and the exact llama.cpp-compatible endpoint. Nothing in the default application instantiates this runtime.
+The host performs the equivalent of the following lower-level assembly for an explicitly approved numeric loopback endpoint:
 
 ```kotlin
 val configuration = LocalModelConfiguration(
@@ -28,7 +36,7 @@ A null or disabled runtime preserves the existing provider preference and in-mem
 
 ## Selection and execution
 
-`ModelCapabilityDetector` refreshes typed readiness and behavioral capability probes on every operation. Explicit configuration must name a process or an exact numeric loopback host/port; endpoint syntax alone never establishes trust. All readiness checks must affirm local approval, actual runtime/process-tree outbound confinement, no redirects/proxy forwarding, weights presence, runtime availability and the memory budget. Unknown, failed, unsupported or timed-out readiness fails closed. Text, JSON, vision and grounding are independently probed; model names do not imply capabilities.
+`ModelCapabilityDetector` refreshes typed readiness and behavioral capability probes on every operation. Explicit configuration must name a process or an exact numeric loopback host/port; endpoint syntax alone never establishes trust. All readiness checks must affirm local approval, actual runtime/process-tree outbound confinement, no redirects/proxy forwarding, weights presence, runtime availability and the memory budget. Unknown, failed, unsupported or timed-out readiness fails closed. The router requests only the capabilities needed by each operation; calling `detect` directly without a capability list still probes all four. Text, JSON, vision and grounding are independent; model names do not imply capabilities.
 
 `InferenceRouter` remains selection-only. Planning requires text and JSON; chat requires text; image analysis requires vision; locating requires grounding. `LocalInferenceRuntime` executes **CHAT only** after successful routing. The planner, image analyzer and grounding interfaces remain contracts with no new executable adapters. Plan JSON still requires independent decoding/catalog validation; owned image crops and normalized grounding coordinates remain guidance contracts.
 
@@ -48,6 +56,6 @@ The supplied budget must cover a conservative application-buffer envelope (eight
 
 `LocalModelClientTest` retains contract/readiness/routing coverage. `LocalInferenceRuntimeTest` adds recording fakes for execution gating, independent text capability, UTF-8 bounds, whole-operation timeout, uncooperative probes/single-flight containment, in-flight cancellation, shutdown, fixed diagnostics, disabled behavior and no provider fallback. `LlamaCppTextClientTest` uses only synthetic JSON and an ephemeral numeric-loopback HTTP server for real POST escaping, exact pins, unsafe clients, budget/input/output bounds, malformed/truncated JSON, redirects/errors without replay, stalled-body timeout, cancellation and configuration binding. Fixtures use latches, not sleep-based synchronization. No model or download is required.
 
-All 27 inference tests passed on Java 17. See [A3/B2 validation](../validation/universal/a3-b2.md) for commands and full-suite results.
+The earlier 27-test inference baseline passed on Java 17. See [A3/B2 validation](../validation/universal/a3-b2.md) for commands and full-suite results.
 
-This does not complete the B2 deployment/release gate. There is no process adapter, model provisioning, JSON planner, vision/grounding integration, session freshness controller, measured target-PC latency or OS firewall enforcement. Probes must independently verify endpoint ownership, approved runtime/weights, integrity/licenses, server logging policy and actual outbound restrictions across the runtime process tree. A loopback pin or successful fake does not prove offline operation. Caller-enabled Java wire logging and model-service logging must remain off for private text. B3/B4 screenshot sanitization and payload preview/approval remain separate gates; this text-only integration supplies neither.
+This does not complete the B2 deployment/release gate. There is no process adapter, model provisioning, JSON planner, vision/grounding integration, production endpoint replacement protection, measured target-PC latency or OS firewall enforcement. Probes must independently verify endpoint ownership, approved runtime/weights, integrity/licenses, server logging policy and actual outbound restrictions across the runtime process tree. A loopback pin or successful fake does not prove offline operation. Caller-enabled Java wire logging and model-service logging must remain off for private text. B3/B4 screenshot sanitization and payload preview/approval remain separate gates; this text-only integration supplies neither.

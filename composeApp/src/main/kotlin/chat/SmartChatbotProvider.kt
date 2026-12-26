@@ -41,11 +41,11 @@ class SmartChatbotProvider(
             return when (result) {
                 is InferenceResult.Success -> ChatResponse(result.value,
                     explanation = "Local text guidance; not task-completion evidence.",
-                    providerModel = "local-text")
+                    providerModel = "local-text", guidanceOnly = true)
                 is InferenceResult.Failure -> ChatResponse(
                     "Local inference is unavailable. Continue with native tutor guidance.",
                     explanation = "Local inference: ${result.reason.name}",
-                    confidence = 0.0, providerModel = "local-unavailable")
+                    confidence = 0.0, providerModel = "local-unavailable", guidanceOnly = true)
             }
         }
         val groqKey = ApiKeyConfig.getGroqApiKey()

@@ -1,5 +1,6 @@
 package adapter
 
+import adapter.excel.ExcelCellTarget
 import adapter.excel.WindowsExcelReader
 import com.sun.jna.Native
 import java.awt.EventQueue
@@ -35,18 +36,26 @@ class WindowsNativeBoundaryTest {
 
     @Test fun excelScriptParsesAndNativeTypesLoadWithoutOffice() = runBlocking {
         windowsOnly()
-        var source = ""
-        WindowsExcelReader(scriptRunner = { script, _ -> source = script; null }).read("42:123")
+        val sources = mutableListOf<String>()
+        for (address in listOf("B1", "B2", "B3", "XFD1048576")) {
+            WindowsExcelReader(scriptRunner = { script, _ -> sources += script; null })
+                .read("42:123", assertNotNull(ExcelCellTarget.parse(address)))
+            assertTrue(sources.last().contains("Range('$address')"))
+            assertFalse(sources.last().contains("@TARGET@"))
+        }
+        val source = sources.first()
         assertTrue(source.contains("GetActiveObject"))
         // Parse the full production script, but execute only its native type declarations.
         val prefix = source.substringBefore("\$expectedHwnd =")
         assertNotEquals(source, prefix)
         val dir = Files.createTempDirectory("aivt-preflight")
-        val full = dir.resolve("reader.ps1")
+        val full = sources.indices.map { dir.resolve("reader$it.ps1") }
         val probe = dir.resolve("probe.ps1")
         try {
-            Files.writeString(full, source)
-            Files.writeString(probe, "[void][scriptblock]::Create((Get-Content -Raw (Join-Path \$PSScriptRoot 'reader.ps1')))\n" +
+            full.forEachIndexed { index, path -> Files.writeString(path, sources[index]) }
+            Files.writeString(probe, full.joinToString("\n") {
+                "[void][scriptblock]::Create((Get-Content -Raw (Join-Path \$PSScriptRoot '${it.fileName}')))"
+            } + "\n" +
                 prefix + "\n[void][ExcelA4Native]::GetForegroundWindow()\n} catch { Write-Error \$_; exit 1 }\n")
             val process = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-File", probe.toString())
                 .redirectErrorStream(true).start()
@@ -55,7 +64,7 @@ class WindowsNativeBoundaryTest {
                 assertEquals(0, process.exitValue(), process.inputStream.bufferedReader().readText())
             } finally { if (process.isAlive) process.destroyForcibly() }
         } finally {
-            Files.deleteIfExists(full); Files.deleteIfExists(probe); Files.deleteIfExists(dir)
+            full.forEach { Files.deleteIfExists(it) }; Files.deleteIfExists(probe); Files.deleteIfExists(dir)
         }
         Unit
     }

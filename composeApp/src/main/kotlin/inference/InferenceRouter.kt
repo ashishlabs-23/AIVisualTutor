@@ -16,18 +16,18 @@ class InferenceRouter(private val detector: ModelCapabilityDetector) {
         configuration: LocalModelConfiguration,
         control: ExecutionControl
     ): InferenceRoute {
-        val capabilities = detector.detect(configuration, control)
-        if (control.cancellation.isCancelled() || capabilities.readiness == ProbeStatus.CANCELLED) {
-            return InferenceRoute.Cancelled(operation)
-        }
-        if (capabilities.readiness != ProbeStatus.SUPPORTED) {
-            return InferenceRoute.Unavailable(operation, capabilities.readiness)
-        }
         val required = when (operation) {
             InferenceOperation.PLAN -> listOf(ModelCapability.TEXT, ModelCapability.JSON)
             InferenceOperation.CHAT -> listOf(ModelCapability.TEXT)
             InferenceOperation.ANALYZE_IMAGE -> listOf(ModelCapability.VISION)
             InferenceOperation.LOCATE -> listOf(ModelCapability.GROUNDING)
+        }
+        val capabilities = detector.detect(configuration, control, required)
+        if (control.cancellation.isCancelled() || capabilities.readiness == ProbeStatus.CANCELLED) {
+            return InferenceRoute.Cancelled(operation)
+        }
+        if (capabilities.readiness != ProbeStatus.SUPPORTED) {
+            return InferenceRoute.Unavailable(operation, capabilities.readiness)
         }
         for (capability in required) {
             if (!capabilities.supports(capability)) {

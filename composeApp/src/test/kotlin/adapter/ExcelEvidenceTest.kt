@@ -1,6 +1,7 @@
 package adapter
 
 import adapter.excel.ExcelProjectionStrategy
+import adapter.excel.ExcelCellTarget
 import adapter.excel.ExcelReader
 import adapter.excel.ExcelSnapshot
 import adapter.excel.FormulaVerifier
@@ -29,8 +30,10 @@ class ExcelEvidenceTest {
 
     private class FakeReader(var snapshot: ExcelSnapshot?) : ExcelReader {
         val requests = mutableListOf<String>()
-        override suspend fun read(windowId: String): ExcelSnapshot? {
+        val targets = mutableListOf<ExcelCellTarget>()
+        override suspend fun read(windowId: String, target: ExcelCellTarget): ExcelSnapshot? {
             requests += windowId
+            targets += target
             return snapshot
         }
     }
@@ -43,7 +46,7 @@ class ExcelEvidenceTest {
     private fun wire(snapshot: ExcelSnapshot = bound): String {
         fun encoded(value: String?) = Base64.getEncoder().encodeToString((value ?: "").toByteArray(Charsets.UTF_8))
         val strings = listOf(snapshot.windowId, snapshot.workbook, snapshot.sheet, snapshot.sheetIdentity,
-            snapshot.selection, snapshot.formula).map(::encoded)
+            snapshot.selection, snapshot.formula, snapshot.target.address).map(::encoded)
         val geometry = snapshot.bounds?.let { listOf(it.x, it.y, it.width, it.height).map(Int::toString) }
             ?: listOf("", "", "", "")
         return (listOf("A4") + strings + geometry).joinToString("|")
@@ -131,20 +134,21 @@ class ExcelEvidenceTest {
         val reader = FakeReader(bound)
         val strategy = ExcelProjectionStrategy(bound, reader)
         assertEquals("B1", strategy.identifyTargetObject(step("\$B\$1")))
-        assertNull(strategy.project(step("B2")))
+        assertNull(strategy.project(step("Name box")))
+        assertNull(strategy.project(step("Sheet1!B2")))
         assertTrue(reader.requests.isEmpty())
     }
 
     @Test
     fun `projection handles reader errors without exposing data but preserves cancellation`() = runBlocking<Unit> {
         val broken = object : ExcelReader {
-            override suspend fun read(windowId: String): ExcelSnapshot? = error("sensitive details")
+            override suspend fun read(windowId: String, target: ExcelCellTarget): ExcelSnapshot? = error("sensitive details")
         }
         val result = assertNotNull(ExcelProjectionStrategy(bound, broken).project(step()))
         assertNull(result.region)
         assertFalse(result.diagnostic.orEmpty().contains("sensitive"))
         val cancelled = object : ExcelReader {
-            override suspend fun read(windowId: String): ExcelSnapshot? = throw CancellationException("cancel")
+            override suspend fun read(windowId: String, target: ExcelCellTarget): ExcelSnapshot? = throw CancellationException("cancel")
         }
         assertFailsWith<CancellationException> { ExcelProjectionStrategy(bound, cancelled).project(step()) }
     }
@@ -213,5 +217,84 @@ class ExcelEvidenceTest {
         }
         assertFailsWith<IllegalArgumentException> { WindowsExcelReader(timeoutMillis = 0) }
         assertFailsWith<IllegalArgumentException> { WindowsExcelReader(timeoutMillis = 10_001) }
+    }
+
+    @Test
+    fun `targets canonicalize absolute and lower case addresses within worksheet bounds`() {
+        listOf("b2", "B2", "\$b\$2", "B\$2", "\$B2").forEach {
+            val target = assertNotNull(ExcelCellTarget.parse(it))
+            assertEquals("B2", target.address)
+            assertEquals(2, target.row)
+            assertEquals(2, target.column)
+            assertEquals(ExcelCellTarget.parse("B2"), target)
+        }
+        val maximum = assertNotNull(ExcelCellTarget.parse("\$XFD\$1048576"))
+        assertEquals(16_384, maximum.column)
+        assertEquals(1_048_576, maximum.row)
+        assertEquals("A1", ExcelCellTarget.parse("A1")?.address)
+    }
+
+    @Test
+    fun `malformed qualified ranges names overflow and script fragments are not cell targets`() {
+        listOf(null, "", " B1", "B1 ", "B01", "B0", "A-1", "1B", "B+1", "XFE1", "A1048577",
+            "AAAA1", "A999999999999999999999", "B1:B2", "B1,B2", "Sheet1!B1", "[Book.xlsx]B1",
+            "R1C1", "B1;exit", "B1')", "B1\n", "B1\r\n", "Ｂ1", "B١", "\$\$B1", "B\$\$1").forEach {
+            assertNull(ExcelCellTarget.parse(it), it)
+        }
+    }
+
+    @Test
+    fun `all exercises require the exact formula selection document and target provenance`() {
+        listOf("B1" to "=SUM(A1:A3)", "B2" to "=AVERAGE(A1:A3)", "B3" to "=MAX(A1:A3)").forEach { (address, formula) ->
+            val target = assertNotNull(ExcelCellTarget.parse(address))
+            val correct = bound.copy(target = target, selection = address, formula = formula)
+            assertEquals(VerificationStatus.SUCCESS, FormulaVerifier.verify(bound, correct, target, formula))
+            listOf(correct.copy(selection = "A1"), correct.copy(selection = "$address:$address"),
+                correct.copy(target = assertNotNull(ExcelCellTarget.parse("C1"))),
+                correct.copy(workbook = "C:\\Other\\Totals.xlsx"), correct.copy(sheetIdentity = "AnotherSheet"),
+                correct.copy(formula = "6"), correct.copy(formula = formula.lowercase())).forEach {
+                assertEquals(VerificationStatus.FAILURE, FormulaVerifier.verify(bound, it, target, formula))
+            }
+        }
+    }
+
+    @Test
+    fun `projection requests each canonical target and rejects geometry from a different cell`() = runBlocking {
+        listOf("B2", "B3", "XFD1048576").forEach { address ->
+            val target = assertNotNull(ExcelCellTarget.parse(address))
+            val reader = FakeReader(bound.copy(target = target, selection = "A1", formula = ""))
+            val projection = assertNotNull(ExcelProjectionStrategy(bound, reader).project(step(address)))
+            assertEquals(listOf(target), reader.targets)
+            assertEquals(address, projection.candidateName)
+            assertNotNull(projection.region)
+            reader.snapshot = bound
+            assertNull(ExcelProjectionStrategy(bound, reader).project(step(address))?.region)
+        }
+    }
+
+    @Test
+    fun `COM script uses canonical target and echoed target must match the request`() = runBlocking {
+        listOf("B1", "B2", "B3", "XFD1048576").forEach { address ->
+            val target = assertNotNull(ExcelCellTarget.parse(address))
+            val snapshot = bound.copy(target = target)
+            val reader = WindowsExcelReader(scriptRunner = { script, _ ->
+                assertTrue(script.contains("Range('$address')"))
+                assertTrue(script.contains("\$targetAddress -cne '$address'"))
+                assertTrue(script.contains("\$cell.CountLarge -ne 1"))
+                assertTrue(script.contains("\$visible.Row -gt [int]\$cell.Row"))
+                assertTrue(script.contains("\$afterAddress -cne \$address"))
+                assertTrue(script.contains("FullyOnScreen"))
+                assertTrue(script.contains("FreezePanes"))
+                assertTrue(script.contains("ReleaseComObject"))
+                assertFalse(script.contains("@TARGET@"))
+                assertFalse(script.contains(".Select("))
+                assertFalse(script.contains(".Activate("))
+                wire(snapshot)
+            }, isWindows = { true })
+            assertEquals(snapshot, reader.read(bound.windowId, target))
+            val wrong = WindowsExcelReader(scriptRunner = { _, _ -> wire(bound.copy(target =
+                assertNotNull(ExcelCellTarget.parse("C1")))) }, isWindows = { true })
+            assertNull(wrong.read(bound.windowId, target))
+        }
     }
 }

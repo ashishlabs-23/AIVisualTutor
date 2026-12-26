@@ -124,7 +124,9 @@ class TutorConversationCoordinator(
 
         val job = coroutineScope.launch {
             try {
-                val context = contextBuilder.buildContext(
+                val context = if ((chatbotProvider as? chat.QuestionOnlyProvider)?.textOnly == true) {
+                    chat.ChatContext(question = trimmed, applicationName = "")
+                } else contextBuilder.buildContext(
                     question = trimmed,
                     controller = controller,
                     screenshotCrop = screenshotCrop ?: controller.sessionContext.lastVisualContext?.image,
@@ -153,8 +155,9 @@ class TutorConversationCoordinator(
                     val tutorMsg = ChatMessage(
                         sender = ChatSender.TUTOR,
                         text = replyText,
-                        targetControl = response.targetControl ?: currentStep?.targetControlName,
-                        suggestedAction = response.suggestedAction ?: if (currentStep?.expectedState != null) "AUTO_VERIFY" else null,
+                        guidanceOnly = response.guidanceOnly,
+                        targetControl = if (response.guidanceOnly) null else response.targetControl ?: currentStep?.targetControlName,
+                        suggestedAction = if (response.guidanceOnly) null else response.suggestedAction ?: if (currentStep?.expectedState != null) "AUTO_VERIFY" else null,
                         stepIndex = currentStepIndex,
                         goalId = currentGoalId,
                         source = source
@@ -166,7 +169,7 @@ class TutorConversationCoordinator(
                     inFlightStepIndex = null
                 }
 
-                onResponseAction?.invoke(response)
+                if (!response.guidanceOnly) onResponseAction?.invoke(response)
             } catch (cancelled: CancellationException) {
                 actionMutex.withLock {
                     if (inFlightRequestId == requestId) {

@@ -68,14 +68,22 @@ import java.awt.Rectangle
  * file only decides which windows are visible and how big the main
  * window should be.
  */
-fun main() {
+fun main() = launchDesktop(null)
+
+internal fun launchDesktop(deployment: inference.DesktopInferenceDeployment?) {
     if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
         if (System.getProperty("skiko.renderApi") == null) {
             System.setProperty("skiko.renderApi", "SOFTWARE_FAST")
         }
     }
     application {
-    val controller = remember { TutorController() }
+    val host = remember { inference.DesktopInferenceHost(deployment) }
+    val conversationScope = rememberCoroutineScope { Dispatchers.Default }
+    val controller = remember {
+        TutorController(conversationCoordinatorFactory = { owner ->
+            tutor.TutorConversationCoordinator(owner, chatbotProvider = host, coroutineScope = conversationScope)
+        })
+    }
     val registry = remember { controller.modules.registry() }
 
     val foreground = remember { WindowsApplicationContextProvider() }
@@ -310,7 +318,11 @@ fun main() {
         onDispose { globalCaptureHotkey.close() }
     }
     DisposableEffect(controller) {
-        onDispose { controller.sessionContext.lastVisualContext?.image?.flush() }
+        onDispose {
+            controller.conversationCoordinator.cancelActiveQuery()
+            host.close()
+            controller.sessionContext.lastVisualContext?.image?.flush()
+        }
     }
 
     val dockSize = DpSize(175.dp, 52.dp)

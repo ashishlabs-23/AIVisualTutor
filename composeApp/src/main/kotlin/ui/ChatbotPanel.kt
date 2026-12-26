@@ -372,8 +372,8 @@ fun ChatbotPanel(
                         )
                     }
 
-                    // Direct Interactive UI Directives: Glow Highlight and Action Tracking
-                    if (!isUser) {
+                    // Local text answers cannot inherit action controls from the lesson.
+                    if (!isUser && !msg.guidanceOnly) {
                         Row(
                             modifier = Modifier
                                 .padding(top = 4.dp),

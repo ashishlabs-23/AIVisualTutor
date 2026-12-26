@@ -2,10 +2,32 @@ package adapter.excel
 
 import context.VerificationStatus
 import java.awt.Rectangle
+import java.util.Locale
+
+/** A single unqualified A1 cell, bounded by Excel's worksheet limits. No raw input reaches COM. */
+class ExcelCellTarget private constructor(val address: String, val column: Int, val row: Int) {
+    override fun equals(other: Any?) = other is ExcelCellTarget && address == other.address
+    override fun hashCode() = address.hashCode()
+    override fun toString() = address
+
+    companion object {
+        val B1 = requireNotNull(parse("B1"))
+
+        fun parse(value: String?): ExcelCellTarget? {
+            if (value == null || value.length !in 2..12) return null
+            val match = Regex("\\$?([A-Za-z]{1,3})\\$?([1-9][0-9]{0,6})").matchEntire(value) ?: return null
+            val letters = match.groupValues[1].uppercase(Locale.ROOT)
+            val column = letters.fold(0) { total, letter -> total * 26 + (letter - 'A' + 1) }
+            val row = match.groupValues[2].toIntOrNull() ?: return null
+            if (column !in 1..16_384 || row !in 1..1_048_576) return null
+            return ExcelCellTarget("$letters$row", column, row)
+        }
+    }
+}
 
 /** A single coherent read. [workbook] is the saved workbook's full path, never its display name.
  * [sheet] is its worksheet name; [sheetIdentity] is the worksheet's COM CodeName.
- * [formula] and optional physical-screen-pixel [bounds] always refer to B1, not the active cell.
+ * [formula] and optional physical-screen-pixel [bounds] refer to [target], not the active cell.
  * Null selection/formula/bounds mean unavailable evidence, not an empty or successful result.
  */
 data class ExcelSnapshot(
@@ -15,11 +37,12 @@ data class ExcelSnapshot(
     val selection: String?,
     val formula: String?,
     val bounds: Rectangle? = null,
-    val sheetIdentity: String = sheet
+    val sheetIdentity: String = sheet,
+    val target: ExcelCellTarget = ExcelCellTarget.B1
 )
 
 interface ExcelReader {
-    suspend fun read(windowId: String): ExcelSnapshot?
+    suspend fun read(windowId: String, target: ExcelCellTarget = ExcelCellTarget.B1): ExcelSnapshot?
 }
 
 internal fun validExcelWindowId(value: String): Boolean {
@@ -40,15 +63,14 @@ internal fun ExcelSnapshot.sameDocument(other: ExcelSnapshot): Boolean =
     hasIdentity() && other.hasIdentity() && windowId == other.windowId &&
         workbook == other.workbook && sheet == other.sheet && sheetIdentity == other.sheetIdentity
 
-internal fun isB1Selection(selection: String?): Boolean = selection == "B1" || selection == "\$B\$1"
-
-/** Exact Stage A4 goal, intentionally not a general-purpose formula evaluator or normalizer. */
+/** Exact matching, intentionally not a general-purpose formula evaluator or normalizer. */
 object FormulaVerifier {
-    fun verify(bound: ExcelSnapshot, current: ExcelSnapshot?): VerificationStatus {
+    fun verify(bound: ExcelSnapshot, current: ExcelSnapshot?, target: ExcelCellTarget = ExcelCellTarget.B1,
+               expectedFormula: String = "=SUM(A1:A3)"): VerificationStatus {
         if (current == null || !bound.hasIdentity() || !current.hasIdentity()) return VerificationStatus.UNCERTAIN
-        if (!bound.sameDocument(current)) return VerificationStatus.FAILURE
+        if (!bound.sameDocument(current) || current.target != target) return VerificationStatus.FAILURE
         if (current.selection.isNullOrBlank() || current.formula == null) return VerificationStatus.UNCERTAIN
-        return if (isB1Selection(current.selection) && current.formula == "=SUM(A1:A3)") {
+        return if (ExcelCellTarget.parse(current.selection) == target && current.formula == expectedFormula) {
             VerificationStatus.SUCCESS
         } else {
             VerificationStatus.FAILURE
